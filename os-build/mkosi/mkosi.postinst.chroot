@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Aether AI OS — mkosi post-install configuration inside the target image.
+
+if ! id -u aios >/dev/null 2>&1; then
+  PW_HASH="$(openssl passwd -6 aios)"
+  useradd -m -s /bin/bash -G audio,video,render,plugdev -p "$PW_HASH" aios || useradd -m -s /bin/bash -p "$PW_HASH" aios
+fi
+
+# Enable systemd user lingering so AIOS user daemons start cleanly at boot.
+mkdir -p /var/lib/systemd/linger /var/lib/aios/models /etc/systemd/user/default.target.wants
+touch /var/lib/systemd/linger/aios
+chown -R aios:aios /var/lib/aios
+
+for unit in memoryd.service voiced.service os-agentd.service aios-bridge.service ai-shell.service; do
+  if [[ -f "/usr/lib/systemd/user/${unit}" ]]; then
+    ln -sf "/usr/lib/systemd/user/${unit}" "/etc/systemd/user/default.target.wants/${unit}"
+  fi
+done
+
+# Enable core system services.
+systemctl enable NetworkManager.service 2>/dev/null || true
+systemctl enable apparmor.service 2>/dev/null || true
+systemctl enable greetd.service 2>/dev/null || true
+
+# Remove legacy Ubuntu MOTD scripts and write clean Aether AI OS banner.
+rm -rf /etc/update-motd.d/* 2>/dev/null || true
+printf 'Welcome to Aether AI-Native Laptop OS 0.1 (Liquid Glass + Wayland)\n' > /etc/motd
+
+# Verify native GTK4/Wayland layer-shell binary linkage inside the target image ABI!
+if [[ -x /opt/aios/bin/aios-shell-host ]]; then
+  /opt/aios/bin/aios-shell-host --check-env
+fi

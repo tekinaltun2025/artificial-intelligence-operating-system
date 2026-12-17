@@ -1,0 +1,19 @@
+[Unit]
+Description=Aether AI OS WebSocket-to-UDS JSON-RPC Bridge
+After=memoryd.service voiced.service os-agentd.service
+Wants=memoryd.service voiced.service os-agentd.service
+
+[Service]
+Type=simple
+Environment=AIOS_BRIDGE_ADDR=127.0.0.1:7420
+Environment=AIOS_AGENT_SOCK=%t/aios/agent.sock
+Environment=AIOS_VOICED_SOCK=%t/aios/voiced.sock
+Environment=AIOS_MEMORY_SOCK=%t/aios/memory.sock
+Environment=AIOS_SURFACE_CTL=/opt/aios/bin/surface-ctl.sh
+ExecStartPre=/bin/mkdir -p %t/aios
+ExecStart=/opt/aios/bin/aios-bridge
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

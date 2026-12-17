@@ -52,8 +52,8 @@ EOF
   exit 1
 fi
 
-mkdir -p "${MKOSI_DIR}/build"
-mkosi --directory "${MKOSI_DIR}" --extra-tree="${STAGE_ROOT}" build
+mkdir -p "${MKOSI_DIR}/build" "${MKOSI_DIR}/mkosi.cache"
+mkosi --directory "${MKOSI_DIR}" --extra-tree="${STAGE_ROOT}" --force build
 
 echo "[build-iso] Build complete. Artifacts in: ${MKOSI_DIR}/build"
 ls -lh "${MKOSI_DIR}/build"

@@ -1,13 +1,13 @@
-# Aether AI OS — greetd Wayland Auto-Login Configuration
-# Launches Niri directly without GDM, SDDM, or X11 desktop manager bloat.
+# Aether AI OS — greetd Auto-Login Session Configuration
+# Boots directly into the decoration-free Wayland AI session without GDM/X11.
 
 [terminal]
 vt = 1
 
-[initial_session]
-command = "niri --config /etc/aios/niri/config.kdl"
+[default_session]
+command = "/opt/aios/bin/aios-session"
 user = "aios"
 
-[default_session]
-command = "niri --config /etc/aios/niri/config.kdl"
+[initial_session]
+command = "/opt/aios/bin/aios-session"
 user = "aios"

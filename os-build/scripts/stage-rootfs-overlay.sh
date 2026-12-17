@@ -83,9 +83,11 @@ fi
 
 NIRI_CFG="${REPO_ROOT}/compositor/niri/config.kdl"
 SURFACE_CTL="${REPO_ROOT}/compositor/scripts/surface-ctl.sh"
+SESSION_BIN="${OS_BUILD_DIR}/scripts/aios-session.sh"
 PIPEWIRE_AEC="${OS_BUILD_DIR}/pipewire/99-aios-aec.conf"
 GREETD_CFG="${OS_BUILD_DIR}/greetd/config.toml"
 OS_RELEASE="${OS_BUILD_DIR}/branding/os-release"
+OS_ISSUE="${OS_BUILD_DIR}/branding/issue"
 SYSTEMD_DIR="${OS_BUILD_DIR}/systemd"
 
 APPARMOR_DIR="${OS_BUILD_DIR}/apparmor"
@@ -99,12 +101,15 @@ APPARMOR_PROFILES=(
 REQUIRED_FILES=(
   "$NIRI_CFG"
   "$SURFACE_CTL"
+  "$SESSION_BIN"
   "$PIPEWIRE_AEC"
   "$GREETD_CFG"
   "$OS_RELEASE"
+  "$OS_ISSUE"
   "${SYSTEMD_DIR}/voiced.service"
   "${SYSTEMD_DIR}/memoryd.service"
   "${SYSTEMD_DIR}/os-agentd.service"
+  "${SYSTEMD_DIR}/aios-bridge.service"
   "${SYSTEMD_DIR}/ai-shell.service"
   "${APPARMOR_DIR}/opt.aios.bin.voiced"
   "${APPARMOR_DIR}/opt.aios.bin.memoryd"
@@ -142,9 +147,10 @@ done
 # 2. Frontend AI-Shell static bundle (/opt/aios/shell/)
 cp -a "${SHELL_DIST}/." "${STAGE_ROOT}/opt/aios/shell/"
 
-# 3. Compositor & surface control
+# 3. Compositor, session launcher & surface control
 install -m 0644 "$NIRI_CFG" "${STAGE_ROOT}/etc/aios/niri/config.kdl"
 install -m 0755 "$SURFACE_CTL" "${STAGE_ROOT}/opt/aios/bin/surface-ctl.sh"
+install -m 0755 "$SESSION_BIN" "${STAGE_ROOT}/opt/aios/bin/aios-session"
 
 # 4. PipeWire WebRTC AEC configuration
 install -m 0644 "$PIPEWIRE_AEC" "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d/99-aios-aec.conf"
@@ -152,9 +158,11 @@ install -m 0644 "$PIPEWIRE_AEC" "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d/99-a
 # 5. greetd auto-login & OS branding
 install -m 0644 "$GREETD_CFG" "${STAGE_ROOT}/etc/greetd/config.toml"
 install -m 0644 "$OS_RELEASE" "${STAGE_ROOT}/etc/os-release"
+install -m 0644 "$OS_ISSUE" "${STAGE_ROOT}/etc/issue"
+install -m 0644 "$OS_ISSUE" "${STAGE_ROOT}/etc/issue.net"
 
 # 6. systemd user service units
-for unit in voiced.service memoryd.service os-agentd.service ai-shell.service; do
+for unit in voiced.service memoryd.service os-agentd.service aios-bridge.service ai-shell.service; do
   install -m 0644 "${SYSTEMD_DIR}/${unit}" "${STAGE_ROOT}/usr/lib/systemd/user/${unit}"
 done
 
@@ -201,6 +209,7 @@ CONFIG_MANIFEST=(
   "/usr/lib/systemd/user/voiced.service|os-build/systemd/voiced.service"
   "/usr/lib/systemd/user/memoryd.service|os-build/systemd/memoryd.service"
   "/usr/lib/systemd/user/os-agentd.service|os-build/systemd/os-agentd.service"
+  "/usr/lib/systemd/user/aios-bridge.service|os-build/systemd/aios-bridge.service"
   "/usr/lib/systemd/user/ai-shell.service|os-build/systemd/ai-shell.service"
   "/etc/apparmor.d/opt.aios.bin.voiced|os-build/apparmor/opt.aios.bin.voiced"
   "/etc/apparmor.d/opt.aios.bin.memoryd|os-build/apparmor/opt.aios.bin.memoryd"
