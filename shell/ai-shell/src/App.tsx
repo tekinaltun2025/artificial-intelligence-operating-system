@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CardRenderer } from './components/CardRenderer';
 import { EmbeddedSurfaceFrame } from './components/EmbeddedSurfaceFrame';
+import { LockScreen } from './components/LockScreen';
+import { OnboardingModal } from './components/OnboardingModal';
 import { VoicePill } from './components/VoicePill';
 import { AiosIpcClient, DEMO_SCENARIOS, type ConnectionMode } from './ipc/client';
 import type {
+  AgentConfig,
   AgentResponse,
   ApprovalToken,
   Card,
@@ -11,6 +14,7 @@ import type {
   EmbeddedSurface,
   ShellUxState,
   SurfaceMode,
+  SystemTelemetry,
   VoiceState,
 } from './types/protocol';
 
@@ -37,6 +41,10 @@ function extractMemorySearchQuery(input: string): string | null {
     return naturalMatch[1].trim();
   }
   return null;
+}
+
+function isSettingsPaletteCommand(input: string): boolean {
+  return /^\/(?:settings|ayarlar)$/i.test(input.trim());
 }
 
 function buildApprovalToken(action: CardAction): ApprovalToken {
@@ -70,6 +78,9 @@ export const App: React.FC = () => {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [approvalChecked, setApprovalChecked] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -108,6 +119,20 @@ export const App: React.FC = () => {
     [],
   );
 
+  const syncTelemetry = useCallback(() => {
+    void ipc
+      .getTelemetry()
+      .then((tel) => {
+        setTelemetry(tel);
+        if (typeof tel.battery_percent === 'number') {
+          setBatteryPercent(tel.battery_percent);
+        }
+      })
+      .catch(() => {
+        // Keep current telemetry if agent telemetry is not yet reachable
+      });
+  }, [ipc]);
+
   // Update clock once every 15s
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -122,6 +147,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     const unsubConn = ipc.onConnectionChange((mode) => {
       setConnectionMode(mode);
+      if (mode === 'live' || mode === 'demo') {
+        syncTelemetry();
+      }
       if (mode === 'live') {
         void ipc
           .getVoiceState()
@@ -136,6 +164,14 @@ export const App: React.FC = () => {
           })
           .catch(() => {
             // Keep current defaults if voiced is not yet reachable
+          });
+        void ipc
+          .getConfig()
+          .then((cfg) => {
+            setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
+          })
+          .catch(() => {
+            // Keep current config defaults if os-agentd is not yet reachable
           });
       }
     });
@@ -192,7 +228,15 @@ export const App: React.FC = () => {
       unsubNotif();
       ipc.disconnect();
     };
-  }, [ipc, triggerLivePushToast]);
+  }, [ipc, syncTelemetry, triggerLivePushToast]);
+
+  // Poll system telemetry every 10s in live mode
+  useEffect(() => {
+    if (connectionMode !== 'live') return;
+    syncTelemetry();
+    const id = window.setInterval(syncTelemetry, 10000);
+    return () => window.clearInterval(id);
+  }, [connectionMode, syncTelemetry]);
 
   // Auto-clear transient status notices
   useEffect(() => {
@@ -251,6 +295,13 @@ export const App: React.FC = () => {
     async (utterance: string, silentMode: boolean) => {
       const trimmed = utterance.trim();
       if (!trimmed) return;
+
+      if (isSettingsPaletteCommand(trimmed)) {
+        setPaletteOpen(false);
+        setPaletteQuery('');
+        setSettingsOpen(true);
+        return;
+      }
 
       if (streamTimerRef.current) {
         window.clearTimeout(streamTimerRef.current);
@@ -370,11 +421,24 @@ export const App: React.FC = () => {
     setUxState(cards.length > 0 ? (embeddedSurface ? 'embedded_split' : 'card_canvas') : 'ambient');
   }, [cards.length, embeddedSurface, ipc]);
 
-  // Global keyboard shortcuts: AltRight PTT hold, Ctrl+K silent palette, Escape barge-in
+  // Global keyboard shortcuts: Ctrl+L lockscreen, AltRight PTT hold, Ctrl+K silent palette, Escape barge-in
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        setPaletteOpen(false);
+        setSettingsOpen(false);
+        setLocked(true);
+        return;
+      }
+
+      if (locked) {
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setSettingsOpen(false);
         setPaletteOpen((prev) => !prev);
         return;
       }
@@ -386,6 +450,10 @@ export const App: React.FC = () => {
       }
 
       if (e.key === 'Escape') {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
         if (paletteOpen) {
           setPaletteOpen(false);
           return;
@@ -403,6 +471,7 @@ export const App: React.FC = () => {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      if (locked) return;
       if (e.code === 'AltRight') {
         e.preventDefault();
         handlePttStop();
@@ -415,7 +484,17 @@ export const App: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [handleBargeIn, handlePttStart, handlePttStop, paletteOpen, pendingApproval, uxState, voiceState]);
+  }, [
+    handleBargeIn,
+    handlePttStart,
+    handlePttStop,
+    locked,
+    paletteOpen,
+    pendingApproval,
+    settingsOpen,
+    uxState,
+    voiceState,
+  ]);
 
   const handleSurfaceModeChange = useCallback(
     (nextMode: SurfaceMode) => {
@@ -478,13 +557,32 @@ export const App: React.FC = () => {
   }, [cards.length, embeddedSurface, pendingApproval]);
 
   const isPowerSave = batteryPercent < 20;
+  const wifiEnabled = telemetry?.wifi_enabled ?? true;
+  const bluetoothConnected = telemetry?.bluetooth_connected ?? false;
   const wakeWordPaused = !wakeWordEnabled || isPowerSave;
   const wakeWordLabel = isPowerSave
     ? 'Wake-Word PAUSED <20%'
     : wakeWordEnabled
       ? 'Wake-Word ON'
-      : 'Wake-Word PAUSED <20%';
+      : 'Wake-Word PAUSED';
   const paletteMemoryQuery = extractMemorySearchQuery(paletteQuery);
+  const paletteMatchesSettings =
+    paletteQuery.trim().length === 0 ||
+    '/settings'.includes(paletteQuery.trim().toLocaleLowerCase('tr-TR')) ||
+    'ayarlar'.includes(paletteQuery.trim().toLocaleLowerCase('tr-TR'));
+
+  const handleConfigSaved = useCallback(
+    (cfg: AgentConfig) => {
+      setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
+      syncTelemetry();
+      setStatusNotice(
+        cfg.air_gapped_mode
+          ? 'Sistem ayarları güncellendi (Air-Gapped Mod)'
+          : 'Sistem ayarları güncellendi (Hybrid Mod)',
+      );
+    },
+    [syncTelemetry],
+  );
 
   const filteredScenarios = DEMO_SCENARIOS.filter((s) => {
     const q = paletteQuery.trim().toLocaleLowerCase('tr-TR');
@@ -551,9 +649,60 @@ export const App: React.FC = () => {
                 Ambient Kanvasa Dön
               </button>
             )}
+            <span className={`telemetry-chip ${wifiEnabled ? 'is-on' : 'is-off'}`}>
+              Wi-Fi {wifiEnabled ? 'ON' : 'OFF'}
+            </span>
+            <span className={`telemetry-chip ${bluetoothConnected ? 'is-on' : 'is-off'}`}>
+              BT {bluetoothConnected ? 'Bağlı' : 'Hazır'}
+            </span>
             <span className={`telemetry-chip battery-chip ${batteryPercent < 20 ? 'is-low' : ''}`}>
               Pil %{batteryPercent}
             </span>
+            <button
+              type="button"
+              className="telemetry-icon-btn"
+              onClick={() => setSettingsOpen(true)}
+              title="AI & Sistem Ayarları (/settings)"
+              aria-label="Sistem Ayarları"
+            >
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <span>Ayarlar</span>
+            </button>
+            <button
+              type="button"
+              className="telemetry-icon-btn telemetry-icon-btn--lock"
+              onClick={() => setLocked(true)}
+              title="Ekranı Kilitle (Ctrl+L)"
+              aria-label="Ekranı Kilitle"
+            >
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+            </button>
             <span className="telemetry-clock">{clockText}</span>
           </div>
         </header>
@@ -708,7 +857,7 @@ export const App: React.FC = () => {
                   className="palette-input"
                   value={paletteQuery}
                   onChange={(e) => setPaletteQuery(e.target.value)}
-                  placeholder="Sessiz komut, /search <sorgu> veya ara <sorgu> yazın..."
+                  placeholder="Sessiz komut, /search <sorgu> veya /settings yazın..."
                 />
                 <kbd>Enter</kbd>
               </div>
@@ -734,7 +883,26 @@ export const App: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <div className="palette-section-title">Hazır Senaryolar &amp; Bellek Komutları</div>
+                  <div className="palette-section-title">Hazır Senaryolar &amp; Sistem Komutları</div>
+                  {paletteMatchesSettings && (
+                    <button
+                      type="button"
+                      className="palette-item palette-item--search"
+                      onClick={() => {
+                        setPaletteOpen(false);
+                        setPaletteQuery('');
+                        setSettingsOpen(true);
+                      }}
+                    >
+                      <div>
+                        <div className="palette-item-title">/settings — AI &amp; Sistem Ayarları</div>
+                        <div className="palette-item-sub">
+                          Air-Gapped / Hybrid mod, llama.cpp URL, Wake-Word ve canlı model hazırlık durumu
+                        </div>
+                      </div>
+                      <span className="palette-item-badge">onboarding</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="palette-item palette-item--search"
@@ -783,6 +951,24 @@ export const App: React.FC = () => {
           onOpenPalette={() => setPaletteOpen(true)}
         />
       )}
+
+      <OnboardingModal
+        open={settingsOpen}
+        ipc={ipc}
+        connectionMode={connectionMode}
+        telemetry={telemetry}
+        isPowerSave={isPowerSave}
+        onClose={() => setSettingsOpen(false)}
+        onConfigSaved={handleConfigSaved}
+      />
+
+      <LockScreen
+        locked={locked}
+        clockText={clockText}
+        dateText={dateText}
+        connectionMode={connectionMode}
+        onUnlock={() => setLocked(false)}
+      />
     </main>
   );
 };

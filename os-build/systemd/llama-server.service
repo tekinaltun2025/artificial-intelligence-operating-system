@@ -1,0 +1,17 @@
+[Unit]
+Description=Aether AI OS Local LLM Inference Server (llama.cpp)
+Documentation=https://aios.local/docs/architecture
+After=network.target
+Before=os-agentd.service
+
+[Service]
+Type=simple
+Environment=AIOS_MODEL_DIR=/var/lib/aios/models
+Environment=AIOS_LLM_HOST=127.0.0.1
+Environment=AIOS_LLM_PORT=8080
+ExecStart=/opt/aios/bin/run-llama-server.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

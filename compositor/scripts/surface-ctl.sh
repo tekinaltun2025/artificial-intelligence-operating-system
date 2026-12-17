@@ -15,8 +15,11 @@ Usage:
   surface-ctl.sh mode <ambient|split|immersive> [left_70|right_70|fullscreen]
   surface-ctl.sh launch <flatpak-app-id> [target-path] [left_70|right_70|fullscreen]
   surface-ctl.sh close <app-id>
+  surface-ctl.sh ptt-start
+  surface-ctl.sh ptt-stop
   surface-ctl.sh ptt-toggle
   surface-ctl.sh palette-toggle
+  surface-ctl.sh lock
   surface-ctl.sh status
 EOF
 }
@@ -123,6 +126,14 @@ close_app() {
     "$(printf '{"action":"close_embedded","app_id":"%s"}' "$app_id")"
 }
 
+lock_session() {
+  if command -v swaylock >/dev/null 2>&1; then
+    exec swaylock -f --color 0a0e17
+  fi
+  echo "info: swaylock is not installed; skipping screen lock" >&2
+  return 0
+}
+
 cmd="${1:-}"
 case "$cmd" in
   mode)
@@ -137,11 +148,20 @@ case "$cmd" in
     [[ $# -ge 2 ]] || { usage; exit 2; }
     close_app "$2"
     ;;
+  ptt-start)
+    send_uds_rpc "$VOICED_SOCK" "voice.ptt_start" '{}'
+    ;;
+  ptt-stop)
+    send_uds_rpc "$VOICED_SOCK" "voice.ptt_stop" '{}'
+    ;;
   ptt-toggle)
     send_uds_rpc "$VOICED_SOCK" "voice.ptt_start" '{}'
     ;;
   palette-toggle)
     send_uds_rpc "$AGENT_SOCK" "surface.command" '{"action":"set_mode","mode":"ambient"}'
+    ;;
+  lock)
+    lock_session
     ;;
   status)
     require_niri

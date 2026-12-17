@@ -1,0 +1,110 @@
+<?xml version="1.0"?>
+<!-- Aether AI OS — Decoration-Free labwc Wayland Compositor Configuration -->
+<labwc_config>
+  <core>
+    <gap>0</gap>
+    <decoration>server</decoration>
+    <adaptiveSync>yes</adaptiveSync>
+    <reuseOutputMode>yes</reuseOutputMode>
+  </core>
+
+  <theme>
+    <name>Adwaita-dark</name>
+    <cornerRadius>0</cornerRadius>
+    <keepBorder>no</keepBorder>
+  </theme>
+
+  <keyboard>
+    <default />
+    <repeatRate>36</repeatRate>
+    <repeatDelay>280</repeatDelay>
+
+    <!-- Push-to-Talk (Right Alt) -->
+    <keybind key="Alt_R">
+      <action name="Execute" command="/opt/aios/bin/surface-ctl.sh ptt-start" />
+    </keybind>
+    <keybind key="Alt_R" onRelease="yes">
+      <action name="Execute" command="/opt/aios/bin/surface-ctl.sh ptt-stop" />
+    </keybind>
+
+    <!-- Silent Keyboard Palette (Ctrl+K) -->
+    <keybind key="C-k">
+      <action name="Execute" command="/opt/aios/bin/surface-ctl.sh palette-toggle" />
+    </keybind>
+
+    <!-- Screen Lock (Ctrl+L) -->
+    <keybind key="C-l">
+      <action name="Execute" command="/opt/aios/bin/surface-ctl.sh lock" />
+    </keybind>
+
+    <!-- Surface mode switching: ambient | split (left_70) | immersive -->
+    <keybind key="W-1">
+      <action name="Execute" command="/opt/aios/bin/surface-ctl.sh mode ambient" />
+    </keybind>
+    <keybind key="W-2">
+      <action name="Execute" command="/opt/aios/bin/surface-ctl.sh mode split left_70" />
+    </keybind>
+    <keybind key="W-3">
+      <action name="Execute" command="/opt/aios/bin/surface-ctl.sh mode immersive" />
+    </keybind>
+
+    <!-- Window management & hardware controls -->
+    <keybind key="W-q">
+      <action name="Close" />
+    </keybind>
+    <keybind key="W-f">
+      <action name="ToggleMaximize" />
+    </keybind>
+    <keybind key="XF86AudioRaiseVolume">
+      <action name="Execute" command="wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+" />
+    </keybind>
+    <keybind key="XF86AudioLowerVolume">
+      <action name="Execute" command="wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-" />
+    </keybind>
+    <keybind key="XF86AudioMute">
+      <action name="Execute" command="wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" />
+    </keybind>
+    <keybind key="XF86MonBrightnessUp">
+      <action name="Execute" command="brightnessctl set 5%+" />
+    </keybind>
+    <keybind key="XF86MonBrightnessDown">
+      <action name="Execute" command="brightnessctl set 5%-" />
+    </keybind>
+    <keybind key="C-A-BackSpace">
+      <action name="Exit" />
+    </keybind>
+  </keyboard>
+
+  <libinput>
+    <device category="touchpad">
+      <tap>yes</tap>
+      <naturalScroll>yes</naturalScroll>
+      <disableWhileTyping>yes</disableWhileTyping>
+    </device>
+  </libinput>
+
+  <windowRules>
+    <!-- Strip server-side decorations globally for a borderless Liquid Glass canvas -->
+    <windowRule identifier="*" serverDecoration="no">
+      <action name="ToggleDecorations" />
+    </windowRule>
+
+    <!-- Embedded traditional apps placed cleanly in left_70 split layout -->
+    <windowRule identifier="org.gnome.Evince" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="org.mozilla.firefox" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="org.libreoffice.LibreOffice" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="libreoffice-*" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+  </windowRules>
+</labwc_config>

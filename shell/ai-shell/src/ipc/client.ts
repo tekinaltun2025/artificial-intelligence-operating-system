@@ -1,4 +1,5 @@
 import type {
+  AgentConfig,
   AgentResponse,
   AgentTurnRequest,
   ApprovalToken,
@@ -11,6 +12,8 @@ import type {
   MemorySearchHit,
   MemorySearchResponse,
   SurfaceCommand,
+  SystemTelemetry,
+  VoiceModelStatus,
   VoiceStateNotificationParams,
 } from '../types/protocol';
 
@@ -76,6 +79,13 @@ export class AiosIpcClient {
   private demoBrightness = 60;
   private demoVolume = 45;
   private demoBluetooth = true;
+  private demoBatteryPercent = 84;
+  private demoConfig: AgentConfig = {
+    air_gapped_mode: true,
+    local_llm_url: 'http://127.0.0.1:8080/v1/chat/completions',
+    cloud_llm_url: '',
+    wake_word_enabled: true,
+  };
 
   constructor(endpoint?: string) {
     const envUrl =
@@ -223,6 +233,32 @@ export class AiosIpcClient {
     return this.call<VoiceStateNotificationParams>('voice.get_state', {});
   }
 
+  async getConfig(): Promise<AgentConfig> {
+    return this.call<AgentConfig>('agent.get_config', {});
+  }
+
+  async setConfig(cfg: AgentConfig): Promise<AgentConfig> {
+    const result = await this.call<AgentConfig | { ok?: boolean; config?: AgentConfig }>(
+      'agent.set_config',
+      { ...cfg },
+    );
+    if (result && 'air_gapped_mode' in result) {
+      return result;
+    }
+    if (result && 'config' in result && result.config) {
+      return result.config;
+    }
+    return { ...cfg };
+  }
+
+  async getTelemetry(): Promise<SystemTelemetry> {
+    return this.call<SystemTelemetry>('agent.get_telemetry', {});
+  }
+
+  async getVoiceModels(): Promise<VoiceModelStatus> {
+    return this.call<VoiceModelStatus>('voice.get_models', {});
+  }
+
   async searchMemory(query: string, limit = 5): Promise<MemorySearchHit[]> {
     const result = await this.call<MemorySearchResponse | MemorySearchHit[]>('memory.search', {
       query,
@@ -286,16 +322,16 @@ export class AiosIpcClient {
       case 'voice.ptt_start':
         this.emitNotification('voice.state_changed', {
           state: 'listening',
-          wake_word_enabled: true,
-          battery_percent: 84,
+          wake_word_enabled: this.demoConfig.wake_word_enabled,
+          battery_percent: this.demoBatteryPercent,
         });
         return { ok: true };
 
       case 'voice.ptt_stop':
         this.emitNotification('voice.state_changed', {
           state: 'processing',
-          wake_word_enabled: true,
-          battery_percent: 84,
+          wake_word_enabled: this.demoConfig.wake_word_enabled,
+          battery_percent: this.demoBatteryPercent,
         });
         return { ok: true };
 
@@ -306,13 +342,74 @@ export class AiosIpcClient {
         });
         this.emitNotification('voice.state_changed', {
           state: 'idle',
-          wake_word_enabled: true,
-          battery_percent: 84,
+          wake_word_enabled: this.demoConfig.wake_word_enabled,
+          battery_percent: this.demoBatteryPercent,
         });
         return { ok: true };
 
       case 'voice.get_state':
-        return { state: 'idle', wake_word_enabled: true, battery_percent: 84 };
+        return {
+          state: 'idle',
+          wake_word_enabled: this.demoConfig.wake_word_enabled,
+          battery_percent: this.demoBatteryPercent,
+        };
+
+      case 'agent.get_config':
+        return { ...this.demoConfig };
+
+      case 'agent.set_config': {
+        const nextConfig: AgentConfig = {
+          air_gapped_mode:
+            typeof params.air_gapped_mode === 'boolean'
+              ? params.air_gapped_mode
+              : this.demoConfig.air_gapped_mode,
+          local_llm_url:
+            typeof params.local_llm_url === 'string' && params.local_llm_url.trim().length > 0
+              ? params.local_llm_url.trim()
+              : this.demoConfig.local_llm_url,
+          cloud_llm_url:
+            typeof params.cloud_llm_url === 'string'
+              ? params.cloud_llm_url.trim()
+              : params.cloud_llm_url === null
+                ? ''
+                : (this.demoConfig.cloud_llm_url ?? ''),
+          wake_word_enabled:
+            typeof params.wake_word_enabled === 'boolean'
+              ? params.wake_word_enabled
+              : this.demoConfig.wake_word_enabled,
+        };
+        const wakeChanged = nextConfig.wake_word_enabled !== this.demoConfig.wake_word_enabled;
+        this.demoConfig = nextConfig;
+        if (wakeChanged) {
+          this.emitNotification('voice.state_changed', {
+            state: 'idle',
+            wake_word_enabled: nextConfig.wake_word_enabled,
+            battery_percent: this.demoBatteryPercent,
+          });
+        }
+        return { ...this.demoConfig };
+      }
+
+      case 'agent.get_telemetry':
+        return {
+          battery_percent: this.demoBatteryPercent,
+          battery_state: 'discharging',
+          wifi_enabled: !this.demoConfig.air_gapped_mode,
+          bluetooth_connected: this.demoBluetooth,
+          power_profile: this.demoBatteryPercent < 20 ? 'power-saver' : 'balanced',
+          llm_ready: true,
+          voice_models_ready: true,
+        } satisfies SystemTelemetry;
+
+      case 'voice.get_models':
+        return {
+          whisper_ready: true,
+          piper_ready: true,
+          vad_ready: true,
+          memory_ready: true,
+          whisper_model: 'ggml-small-q5_1',
+          piper_voice: 'tr_TR-dfki-medium',
+        } satisfies VoiceModelStatus;
 
       case 'surface.command':
         return { ok: true, applied: params };

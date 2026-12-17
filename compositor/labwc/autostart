@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# Aether AI OS — labwc Wayland Compositor Autostart
+
+/opt/aios/bin/aios-shell-host --dist-dir /opt/aios/shell --layer overlay &

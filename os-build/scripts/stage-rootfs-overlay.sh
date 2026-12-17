@@ -82,13 +82,17 @@ if [[ ! -f "${SHELL_DIST}/index.html" ]]; then
 fi
 
 NIRI_CFG="${REPO_ROOT}/compositor/niri/config.kdl"
+LABWC_RC="${REPO_ROOT}/compositor/labwc/rc.xml"
+LABWC_AUTOSTART="${REPO_ROOT}/compositor/labwc/autostart"
 SURFACE_CTL="${REPO_ROOT}/compositor/scripts/surface-ctl.sh"
 SESSION_BIN="${OS_BUILD_DIR}/scripts/aios-session.sh"
+RUN_LLAMA_BIN="${OS_BUILD_DIR}/scripts/run-llama-server.sh"
 PIPEWIRE_AEC="${OS_BUILD_DIR}/pipewire/99-aios-aec.conf"
 GREETD_CFG="${OS_BUILD_DIR}/greetd/config.toml"
 OS_RELEASE="${OS_BUILD_DIR}/branding/os-release"
 OS_ISSUE="${OS_BUILD_DIR}/branding/issue"
 SYSTEMD_DIR="${OS_BUILD_DIR}/systemd"
+SYSUPDATE_DIR="${OS_BUILD_DIR}/sysupdate"
 
 APPARMOR_DIR="${OS_BUILD_DIR}/apparmor"
 APPARMOR_PROFILES=(
@@ -96,12 +100,16 @@ APPARMOR_PROFILES=(
   opt.aios.bin.memoryd
   opt.aios.bin.os-agentd
   opt.aios.bin.aios-bridge
+  opt.aios.bin.aios-shell-host
 )
 
 REQUIRED_FILES=(
   "$NIRI_CFG"
+  "$LABWC_RC"
+  "$LABWC_AUTOSTART"
   "$SURFACE_CTL"
   "$SESSION_BIN"
+  "$RUN_LLAMA_BIN"
   "$PIPEWIRE_AEC"
   "$GREETD_CFG"
   "$OS_RELEASE"
@@ -111,10 +119,14 @@ REQUIRED_FILES=(
   "${SYSTEMD_DIR}/os-agentd.service"
   "${SYSTEMD_DIR}/aios-bridge.service"
   "${SYSTEMD_DIR}/ai-shell.service"
+  "${SYSTEMD_DIR}/llama-server.service"
   "${APPARMOR_DIR}/opt.aios.bin.voiced"
   "${APPARMOR_DIR}/opt.aios.bin.memoryd"
   "${APPARMOR_DIR}/opt.aios.bin.os-agentd"
   "${APPARMOR_DIR}/opt.aios.bin.aios-bridge"
+  "${APPARMOR_DIR}/opt.aios.bin.aios-shell-host"
+  "${SYSUPDATE_DIR}/10-aether-root.conf"
+  "${SYSUPDATE_DIR}/20-aether-uki.conf"
 )
 
 for req in "${REQUIRED_FILES[@]}"; do
@@ -130,10 +142,12 @@ install -d -m 0755 \
   "${STAGE_ROOT}/opt/aios/bin" \
   "${STAGE_ROOT}/opt/aios/shell" \
   "${STAGE_ROOT}/etc/aios/niri" \
+  "${STAGE_ROOT}/etc/aios/labwc" \
   "${STAGE_ROOT}/etc/apparmor.d" \
   "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d" \
   "${STAGE_ROOT}/etc/greetd" \
-  "${STAGE_ROOT}/usr/lib/systemd/user"
+  "${STAGE_ROOT}/usr/lib/systemd/user" \
+  "${STAGE_ROOT}/usr/lib/sysupdate.d"
 
 # 1. Compiled Rust daemon & shell-host binaries
 BINARIES=(voiced memoryd os-agentd aios-bridge aios-shell-host)
@@ -149,8 +163,11 @@ cp -a "${SHELL_DIST}/." "${STAGE_ROOT}/opt/aios/shell/"
 
 # 3. Compositor, session launcher & surface control
 install -m 0644 "$NIRI_CFG" "${STAGE_ROOT}/etc/aios/niri/config.kdl"
+install -m 0644 "$LABWC_RC" "${STAGE_ROOT}/etc/aios/labwc/rc.xml"
+install -m 0755 "$LABWC_AUTOSTART" "${STAGE_ROOT}/etc/aios/labwc/autostart"
 install -m 0755 "$SURFACE_CTL" "${STAGE_ROOT}/opt/aios/bin/surface-ctl.sh"
 install -m 0755 "$SESSION_BIN" "${STAGE_ROOT}/opt/aios/bin/aios-session"
+install -m 0755 "$RUN_LLAMA_BIN" "${STAGE_ROOT}/opt/aios/bin/run-llama-server.sh"
 
 # 4. PipeWire WebRTC AEC configuration
 install -m 0644 "$PIPEWIRE_AEC" "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d/99-aios-aec.conf"
@@ -162,7 +179,7 @@ install -m 0644 "$OS_ISSUE" "${STAGE_ROOT}/etc/issue"
 install -m 0644 "$OS_ISSUE" "${STAGE_ROOT}/etc/issue.net"
 
 # 6. systemd user service units
-for unit in voiced.service memoryd.service os-agentd.service aios-bridge.service ai-shell.service; do
+for unit in voiced.service memoryd.service os-agentd.service aios-bridge.service ai-shell.service llama-server.service; do
   install -m 0644 "${SYSTEMD_DIR}/${unit}" "${STAGE_ROOT}/usr/lib/systemd/user/${unit}"
 done
 
@@ -170,6 +187,10 @@ done
 for profile in "${APPARMOR_PROFILES[@]}"; do
   install -m 0644 "${APPARMOR_DIR}/${profile}" "${STAGE_ROOT}/etc/apparmor.d/${profile}"
 done
+
+# 8. systemd-sysupdate A/B atomic update definitions
+install -m 0644 "${SYSUPDATE_DIR}/10-aether-root.conf" "${STAGE_ROOT}/usr/lib/sysupdate.d/10-aether-root.conf"
+install -m 0644 "${SYSUPDATE_DIR}/20-aether-uki.conf" "${STAGE_ROOT}/usr/lib/sysupdate.d/20-aether-uki.conf"
 
 # Verification manifest
 format_size() {
@@ -195,6 +216,11 @@ printf "%-46s %-8s %-10s %s\n" \
   "$(format_size "${STAGE_ROOT}/opt/aios/bin/surface-ctl.sh")" \
   "compositor/scripts/surface-ctl.sh"
 
+printf "%-46s %-8s %-10s %s\n" \
+  "/opt/aios/bin/run-llama-server.sh" "0755" \
+  "$(format_size "${STAGE_ROOT}/opt/aios/bin/run-llama-server.sh")" \
+  "os-build/scripts/run-llama-server.sh"
+
 shell_count="$(find "${STAGE_ROOT}/opt/aios/shell" -type f | wc -l | tr -d ' ')"
 printf "%-46s %-8s %-10s %s\n" \
   "/opt/aios/shell/ (${shell_count} files)" "dir" \
@@ -203,6 +229,8 @@ printf "%-46s %-8s %-10s %s\n" \
 
 CONFIG_MANIFEST=(
   "/etc/aios/niri/config.kdl|compositor/niri/config.kdl"
+  "/etc/aios/labwc/rc.xml|compositor/labwc/rc.xml"
+  "/etc/aios/labwc/autostart|compositor/labwc/autostart"
   "/etc/pipewire/pipewire.conf.d/99-aios-aec.conf|os-build/pipewire/99-aios-aec.conf"
   "/etc/greetd/config.toml|os-build/greetd/config.toml"
   "/etc/os-release|os-build/branding/os-release"
@@ -211,10 +239,14 @@ CONFIG_MANIFEST=(
   "/usr/lib/systemd/user/os-agentd.service|os-build/systemd/os-agentd.service"
   "/usr/lib/systemd/user/aios-bridge.service|os-build/systemd/aios-bridge.service"
   "/usr/lib/systemd/user/ai-shell.service|os-build/systemd/ai-shell.service"
+  "/usr/lib/systemd/user/llama-server.service|os-build/systemd/llama-server.service"
   "/etc/apparmor.d/opt.aios.bin.voiced|os-build/apparmor/opt.aios.bin.voiced"
   "/etc/apparmor.d/opt.aios.bin.memoryd|os-build/apparmor/opt.aios.bin.memoryd"
   "/etc/apparmor.d/opt.aios.bin.os-agentd|os-build/apparmor/opt.aios.bin.os-agentd"
   "/etc/apparmor.d/opt.aios.bin.aios-bridge|os-build/apparmor/opt.aios.bin.aios-bridge"
+  "/etc/apparmor.d/opt.aios.bin.aios-shell-host|os-build/apparmor/opt.aios.bin.aios-shell-host"
+  "/usr/lib/sysupdate.d/10-aether-root.conf|os-build/sysupdate/10-aether-root.conf"
+  "/usr/lib/sysupdate.d/20-aether-uki.conf|os-build/sysupdate/20-aether-uki.conf"
 )
 
 for entry in "${CONFIG_MANIFEST[@]}"; do

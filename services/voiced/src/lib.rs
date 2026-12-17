@@ -1,6 +1,7 @@
 //! Voice perception and streaming TTS/barge-in daemon library.
 
 pub mod adapters;
+pub mod pipeline;
 pub mod vad;
 
 use std::path::PathBuf;
@@ -277,6 +278,7 @@ pub struct VoiceDaemon {
     tts: Arc<dyn TtsEngine>,
     inner: Mutex<VoiceInner>,
     events_tx: broadcast::Sender<VoiceEvent>,
+    model_dir: Option<PathBuf>,
 }
 
 impl VoiceDaemon {
@@ -299,6 +301,7 @@ impl VoiceDaemon {
                 active_tts: None,
             }),
             events_tx,
+            model_dir: None,
         }
     }
 
@@ -308,6 +311,25 @@ impl VoiceDaemon {
             Arc::new(MockSttEngine::default()),
             Arc::new(MockStreamingTtsEngine::default()),
         )
+    }
+
+    /// Overrides the directory scanned by `voice.get_models` (defaults to `AIOS_MODEL_DIR`
+    /// or `/var/lib/aios/models`).
+    pub fn with_model_dir(mut self, model_dir: impl Into<PathBuf>) -> Self {
+        self.model_dir = Some(model_dir.into());
+        self
+    }
+
+    fn resolved_model_dir(&self) -> PathBuf {
+        if let Some(ref dir) = self.model_dir {
+            return dir.clone();
+        }
+        std::env::var("AIOS_MODEL_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/aios/models"))
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<VoiceEvent> {
@@ -665,6 +687,29 @@ impl VoiceDaemon {
             "voice.get_state" => {
                 let status = self.status();
                 let val: Value = serde_json::to_value(status).unwrap_or_else(|_| json!({}));
+                JsonRpcResponse::ok(req.id, val)
+            }
+            "voice.get_models" => {
+                let model_dir = self.resolved_model_dir();
+                let inv = vad::ModelInventory::scan(model_dir.as_path());
+                let piper_voice = inv
+                    .piper_tr_model
+                    .as_ref()
+                    .or(inv.piper_en_model.as_ref())
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .map(str::to_string);
+                let val = json!({
+                    "model_dir": inv.model_dir,
+                    "whisper_model": inv.whisper_model,
+                    "piper_tr_model": inv.piper_tr_model,
+                    "piper_en_model": inv.piper_en_model,
+                    "voice_ready": inv.is_voice_ready(),
+                    "whisper_ready": inv.whisper_model.is_some(),
+                    "piper_ready": inv.piper_tr_model.is_some() || inv.piper_en_model.is_some(),
+                    "vad_ready": true,
+                    "piper_voice": piper_voice,
+                });
                 JsonRpcResponse::ok(req.id, val)
             }
             other => JsonRpcResponse::err(
@@ -1174,6 +1219,55 @@ mod tests {
         }));
 
         drop(sub_reader);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn uds_rpc_get_models_scans_model_inventory() {
+        let dir = tempdir().unwrap();
+        let sock = dir.path().join("voiced-models.sock");
+        let models_dir = dir.path().join("models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+
+        let daemon = Arc::new(VoiceDaemon::with_mocks().with_model_dir(&models_dir));
+        let server = Arc::clone(&daemon).serve_uds(sock.clone()).await.unwrap();
+
+        // 1. Empty model dir -> models absent, not ready.
+        let empty_resp = uds_rpc_call(&sock, &JsonRpcRequest::new("voice.get_models", json!({})))
+            .await
+            .unwrap();
+        assert!(empty_resp.error.is_none());
+        let empty_val = empty_resp.result.unwrap();
+        let empty_inv: vad::ModelInventory = serde_json::from_value(empty_val.clone()).unwrap();
+        assert_eq!(empty_inv.model_dir, models_dir);
+        assert_eq!(empty_inv.whisper_model, None);
+        assert_eq!(empty_inv.piper_tr_model, None);
+        assert_eq!(empty_val["voice_ready"], false);
+        assert_eq!(empty_val["whisper_ready"], false);
+        assert_eq!(empty_val["piper_ready"], false);
+
+        // 2. Populate whisper + Turkish & English piper models -> detected & ready.
+        let whisper_path = models_dir.join("ggml-small-q5_1.bin");
+        let piper_tr_path = models_dir.join("tr_TR-dfki-medium.onnx");
+        let piper_en_path = models_dir.join("en_US-lessac-medium.onnx");
+        std::fs::write(&whisper_path, b"mock-whisper").unwrap();
+        std::fs::write(&piper_tr_path, b"mock-tr").unwrap();
+        std::fs::write(&piper_en_path, b"mock-en").unwrap();
+
+        let full_resp = uds_rpc_call(&sock, &JsonRpcRequest::new("voice.get_models", json!({})))
+            .await
+            .unwrap();
+        assert!(full_resp.error.is_none());
+        let full_val = full_resp.result.unwrap();
+        let full_inv: vad::ModelInventory = serde_json::from_value(full_val.clone()).unwrap();
+        assert_eq!(full_inv.whisper_model.as_deref(), Some(whisper_path.as_path()));
+        assert_eq!(full_inv.piper_tr_model.as_deref(), Some(piper_tr_path.as_path()));
+        assert_eq!(full_inv.piper_en_model.as_deref(), Some(piper_en_path.as_path()));
+        assert!(full_inv.is_voice_ready());
+        assert_eq!(full_val["voice_ready"], true);
+        assert_eq!(full_val["whisper_ready"], true);
+        assert_eq!(full_val["piper_ready"], true);
+
         server.abort();
     }
 }

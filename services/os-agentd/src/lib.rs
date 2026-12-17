@@ -3,10 +3,11 @@
 
 pub mod dbus_bridge;
 pub mod llm;
+pub mod mcp;
 pub mod surface;
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
 
 use aios_policy::PolicyEngine;
 use aios_protocol::{
@@ -40,6 +41,12 @@ pub trait OsToolBridge: Send + Sync {
     ) -> Result<String, String>;
     async fn delete_file(&self, path: &str) -> Result<String, String>;
     async fn send_email(&self, recipient: &str, subject: &str) -> Result<String, String>;
+    async fn is_wifi_enabled(&self) -> bool {
+        true
+    }
+    async fn is_bluetooth_connected(&self) -> bool {
+        false
+    }
 }
 
 /// Recorded state and action log for [`MockOsToolBridge`].
@@ -174,6 +181,16 @@ impl OsToolBridge for MockOsToolBridge {
             .push(format!("send_email:{recipient}"));
         Ok(format!("Email sent to {recipient}"))
     }
+
+    async fn is_wifi_enabled(&self) -> bool {
+        let guard = self.state.lock().expect("mock bridge mutex poisoned");
+        guard.wifi_enabled
+    }
+
+    async fn is_bluetooth_connected(&self) -> bool {
+        let guard = self.state.lock().expect("mock bridge mutex poisoned");
+        guard.connected_bluetooth.is_some()
+    }
 }
 
 /// Safe Linux desktop bridge invoking standard system utilities (`pactl`, `brightnessctl`,
@@ -291,6 +308,23 @@ impl OsToolBridge for LinuxSystemToolBridge {
             Err(format!("sendmail exited with {status}"))
         }
     }
+
+    async fn is_wifi_enabled(&self) -> bool {
+        if let Ok(mut entries) = tokio::fs::read_dir("/sys/class/net").await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let name = entry.file_name();
+                if name.to_string_lossy().starts_with("wl") {
+                    let operstate = entry.path().join("operstate");
+                    if let Ok(state) = tokio::fs::read_to_string(operstate).await
+                        && state.trim().eq_ignore_ascii_case("up")
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 
 /// Request parameters for JSON-RPC method `agent.approve`.
@@ -302,14 +336,115 @@ pub struct AgentApproveRequest {
     pub tier: Option<u8>,
 }
 
+const DEFAULT_CONFIG_PATH: &str = "/tmp/aios-config.json";
+const DEFAULT_LOCAL_LLM_URL: &str = "http://127.0.0.1:8080";
+const DEFAULT_MODEL_DIR: &str = "/var/lib/aios/models";
+
+/// Persisted runtime configuration for `os-agentd` (`agent.get_config` / `agent.set_config`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RuntimeConfig {
+    pub air_gapped_mode: bool,
+    pub local_llm_url: String,
+    #[serde(default)]
+    pub cloud_llm_url: Option<String>,
+    pub wake_word_enabled: bool,
+}
+
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            air_gapped_mode: false,
+            local_llm_url: DEFAULT_LOCAL_LLM_URL.to_string(),
+            cloud_llm_url: None,
+            wake_word_enabled: true,
+        }
+    }
+}
+
+impl RuntimeConfig {
+    /// Returns the configuration file path from `AIOS_CONFIG_PATH` or `/tmp/aios-config.json`.
+    pub fn config_path_from_env() -> PathBuf {
+        std::env::var("AIOS_CONFIG_PATH")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH))
+    }
+
+    /// Builds default configuration honoring `AIOS_AIR_GAPPED`, `AIOS_LOCAL_LLM_URL`, and `AIOS_CLOUD_LLM_URL`.
+    pub fn from_env_defaults() -> Self {
+        let air_gapped_mode = std::env::var("AIOS_AIR_GAPPED")
+            .ok()
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+            .unwrap_or(false);
+        let local_llm_url = std::env::var("AIOS_LOCAL_LLM_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| DEFAULT_LOCAL_LLM_URL.to_string());
+        let cloud_llm_url = std::env::var("AIOS_CLOUD_LLM_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Self {
+            air_gapped_mode,
+            local_llm_url,
+            cloud_llm_url,
+            wake_word_enabled: true,
+        }
+    }
+
+    /// Loads [`RuntimeConfig`] from `path`, falling back to [`Self::from_env_defaults`] if missing or invalid.
+    pub fn load_from_path(path: &Path) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(raw) => serde_json::from_str::<RuntimeConfig>(&raw).unwrap_or_else(|err| {
+                warn!(path = %path.display(), error = %err, "invalid RuntimeConfig JSON, using defaults");
+                Self::from_env_defaults()
+            }),
+            Err(_) => Self::from_env_defaults(),
+        }
+    }
+
+    /// Saves [`RuntimeConfig`] as formatted JSON to `path`, creating parent directories as needed.
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create config parent dir: {e}"))?;
+        }
+        let body = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("failed to serialize RuntimeConfig: {e}"))?;
+        std::fs::write(path, body).map_err(|e| format!("failed to write config file: {e}"))
+    }
+}
+
+/// System and agent telemetry returned by `agent.get_telemetry`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentTelemetry {
+    pub battery_percent: u8,
+    pub battery_state: String,
+    pub wifi_enabled: bool,
+    pub bluetooth_connected: bool,
+    pub power_profile: String,
+    pub llm_ready: bool,
+    pub voice_models_ready: bool,
+    pub mcp_tools: Vec<mcp::McpToolDef>,
+}
+
 /// Core OS Agent daemon combining `PolicyEngine`, `OsToolBridge`, optional `memoryd` UDS IPC,
-/// and an optional [`llm::HybridLlmRouter`] for open-ended reasoning.
+/// runtime configuration, built-in MCP tools, and an optional [`llm::HybridLlmRouter`]
+/// for open-ended reasoning.
 pub struct AgentDaemon {
     policy: Arc<PolicyEngine>,
     tools: Arc<dyn OsToolBridge>,
     memory_socket: Option<PathBuf>,
     llm_router: Option<Arc<llm::HybridLlmRouter>>,
     surface_controller: Option<surface::NiriSurfaceController>,
+    config: RwLock<RuntimeConfig>,
+    config_path: PathBuf,
+    mcp: mcp::McpRegistry,
 }
 
 impl AgentDaemon {
@@ -318,17 +453,44 @@ impl AgentDaemon {
         tools: Arc<dyn OsToolBridge>,
         memory_socket: Option<PathBuf>,
     ) -> Self {
+        let config_path = RuntimeConfig::config_path_from_env();
+        let config = RuntimeConfig::load_from_path(&config_path);
         Self {
             policy,
             tools,
             memory_socket,
             llm_router: None,
             surface_controller: None,
+            config: RwLock::new(config),
+            config_path,
+            mcp: mcp::McpRegistry::new(),
         }
+    }
+
+    /// Overrides the JSON persistence path used for [`RuntimeConfig`].
+    pub fn with_config_path(mut self, path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        let loaded = RuntimeConfig::load_from_path(&path);
+        self.config = RwLock::new(loaded);
+        self.config_path = path;
+        self
+    }
+
+    /// Overrides the built-in [`mcp::McpRegistry`] (useful for testing isolated notes directories).
+    pub fn with_mcp_registry(mut self, mcp: mcp::McpRegistry) -> Self {
+        self.mcp = mcp;
+        self
     }
 
     /// Attach a [`llm::HybridLlmRouter`] for general/unmatched open-ended turns.
     pub fn with_llm_router(mut self, router: Arc<llm::HybridLlmRouter>) -> Self {
+        let cfg_air_gapped = self.get_config().air_gapped_mode;
+        if self.config_path.exists() || cfg_air_gapped {
+            router.set_air_gapped(cfg_air_gapped);
+        } else if router.is_air_gapped() {
+            let mut cfg = self.config.write().expect("config RwLock poisoned");
+            cfg.air_gapped_mode = true;
+        }
         self.llm_router = Some(router);
         self
     }
@@ -342,6 +504,113 @@ impl AgentDaemon {
         self
     }
 
+    /// Returns a snapshot of the current [`RuntimeConfig`].
+    pub fn get_config(&self) -> RuntimeConfig {
+        self.config.read().expect("config RwLock poisoned").clone()
+    }
+
+    /// Updates and persists [`RuntimeConfig`], cleanly syncing `air_gapped_mode` to the LLM router.
+    pub fn set_config(&self, next: RuntimeConfig) -> Result<RuntimeConfig, String> {
+        next.save_to_path(&self.config_path)?;
+        if let Some(ref router) = self.llm_router {
+            router.set_air_gapped(next.air_gapped_mode);
+        }
+        let mut guard = self.config.write().expect("config RwLock poisoned");
+        *guard = next.clone();
+        Ok(next)
+    }
+
+    /// Parses full or partial JSON config params, persists [`RuntimeConfig`], and syncs runtime state.
+    pub fn update_config_from_json(
+        &self,
+        params: serde_json::Value,
+    ) -> Result<RuntimeConfig, (i32, String)> {
+        let next = if let Ok(full) = serde_json::from_value::<RuntimeConfig>(params.clone()) {
+            full
+        } else if let Some(obj) = params.as_object() {
+            let mut merged = self.get_config();
+            let mut recognized = false;
+
+            if let Some(v) = obj.get("air_gapped_mode") {
+                let b = v.as_bool().ok_or_else(|| {
+                    (-32602, "Invalid `air_gapped_mode` boolean".to_string())
+                })?;
+                merged.air_gapped_mode = b;
+                recognized = true;
+            }
+            if let Some(v) = obj.get("local_llm_url") {
+                let s = v
+                    .as_str()
+                    .ok_or_else(|| (-32602, "Invalid `local_llm_url` string".to_string()))?;
+                merged.local_llm_url = s.trim().to_string();
+                recognized = true;
+            }
+            if let Some(v) = obj.get("cloud_llm_url") {
+                if v.is_null() {
+                    merged.cloud_llm_url = None;
+                } else {
+                    let s = v.as_str().ok_or_else(|| {
+                        (-32602, "Invalid `cloud_llm_url` string or null".to_string())
+                    })?;
+                    let trimmed = s.trim();
+                    merged.cloud_llm_url = if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_string())
+                    };
+                }
+                recognized = true;
+            }
+            if let Some(v) = obj.get("wake_word_enabled") {
+                let b = v.as_bool().ok_or_else(|| {
+                    (-32602, "Invalid `wake_word_enabled` boolean".to_string())
+                })?;
+                merged.wake_word_enabled = b;
+                recognized = true;
+            }
+
+            if !recognized {
+                return Err((
+                    -32602,
+                    "Invalid params: expected RuntimeConfig fields".to_string(),
+                ));
+            }
+            merged
+        } else {
+            return Err((
+                -32602,
+                "Invalid params: expected JSON object for RuntimeConfig".to_string(),
+            ));
+        };
+
+        self.set_config(next).map_err(|e| (-32000, e))
+    }
+
+    /// Queries battery, connectivity, readiness, and MCP tool inventory for `agent.get_telemetry`.
+    pub async fn get_telemetry(&self) -> AgentTelemetry {
+        let (battery_percent, battery_state) = match self.tools.get_battery().await {
+            Ok((pct, state)) => (pct.min(100), state),
+            Err(_) => (100, "Unknown".to_string()),
+        };
+        let wifi_enabled = self.tools.is_wifi_enabled().await;
+        let bluetooth_connected = self.tools.is_bluetooth_connected().await;
+        let power_profile = detect_power_profile(battery_percent, &battery_state);
+        let llm_ready = self.llm_router.as_ref().is_some_and(|r| r.is_ready());
+        let voice_models_ready = check_voice_models_ready();
+        let mcp_tools = self.mcp.list_tools().to_vec();
+
+        AgentTelemetry {
+            battery_percent,
+            battery_state,
+            wifi_enabled,
+            bluetooth_connected,
+            power_profile,
+            llm_ready,
+            voice_models_ready,
+            mcp_tools,
+        }
+    }
+
     /// Process a single user turn with fast deterministic Tier 0/1 routing
     /// and strict Tier 2 policy enforcement.
     pub async fn handle_turn(&self, req: AgentTurnRequest) -> AgentResponse {
@@ -351,8 +620,20 @@ impl AgentDaemon {
         if is_delete_intent(&norm) {
             return self.handle_delete_turn(turn_id, &req, &norm).await;
         }
+        if is_note_intent(&norm) {
+            return self.handle_note_turn(turn_id, &req).await;
+        }
         if is_email_intent(&norm) {
             return self.handle_email_turn(turn_id, &req).await;
+        }
+        if is_list_apps_intent(&norm) {
+            return self.handle_list_apps_turn(turn_id, &req).await;
+        }
+        if is_install_app_intent(&norm) {
+            return self.handle_install_app_turn(turn_id, &req).await;
+        }
+        if is_screen_capture_intent(&norm) {
+            return self.handle_screen_capture_turn(turn_id, &req).await;
         }
         if is_document_intent(&norm) {
             return self.handle_document_turn(turn_id, &req).await;
@@ -1036,6 +1317,255 @@ impl AgentDaemon {
         }
     }
 
+    async fn handle_note_turn(
+        &self,
+        turn_id: String,
+        req: &AgentTurnRequest,
+    ) -> AgentResponse {
+        let note_text = extract_note_text(&req.utterance);
+        let res = self.mcp.quick_capture_note(&note_text).await;
+
+        if !res.ok && res.status == "secret_path_denied" {
+            let path = res
+                .data
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("quick-notes.md");
+            return denied_card_response(
+                turn_id,
+                req.silent_mode,
+                "notes.quick_capture",
+                path,
+                res.status,
+            );
+        }
+
+        let spoken_msg = if res.ok {
+            "Notunuz hızlı notlara kaydedildi.".to_string()
+        } else {
+            res.summary.clone()
+        };
+        let subtitle = res
+            .data
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+
+        AgentResponse {
+            turn_id,
+            surface_mode: SurfaceMode::Ambient,
+            spoken_text: spoken(req.silent_mode, &spoken_msg),
+            cards: vec![Card {
+                id: format!("card_{}", Uuid::new_v4()),
+                card_type: CardType::Summary,
+                title: if res.ok {
+                    "Hızlı Not Kaydedildi".to_string()
+                } else {
+                    "Not Kaydedilemedi".to_string()
+                },
+                subtitle,
+                body: Some(res.summary),
+                status: Some(res.status),
+                items: Vec::new(),
+                actions: Vec::new(),
+            }],
+            embedded_surface: None,
+        }
+    }
+
+    async fn handle_list_apps_turn(
+        &self,
+        turn_id: String,
+        req: &AgentTurnRequest,
+    ) -> AgentResponse {
+        let _ = self.policy.evaluate(
+            "files.read_meta",
+            "flatpak.list_apps",
+            req.approval_token.as_ref(),
+        );
+        let res = self.mcp.list_flatpak_apps().await;
+
+        let items: Vec<CardItem> = res
+            .data
+            .get("apps")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|app| CardItem {
+                        title: app
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Uygulama")
+                            .to_string(),
+                        detail: app
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        severity: Some(CardSeverity::Info),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let spoken_msg = if items.is_empty() {
+            res.summary.clone()
+        } else {
+            format!("{} yüklü uygulama listelendi.", items.len())
+        };
+
+        AgentResponse {
+            turn_id,
+            surface_mode: SurfaceMode::Ambient,
+            spoken_text: spoken(req.silent_mode, &spoken_msg),
+            cards: vec![Card {
+                id: format!("card_{}", Uuid::new_v4()),
+                card_type: CardType::ActionList,
+                title: "Yüklü Uygulamalar".to_string(),
+                subtitle: Some("Flatpak".to_string()),
+                body: Some(res.summary),
+                status: Some(res.status),
+                items,
+                actions: Vec::new(),
+            }],
+            embedded_surface: None,
+        }
+    }
+
+    async fn handle_screen_capture_turn(
+        &self,
+        turn_id: String,
+        req: &AgentTurnRequest,
+    ) -> AgentResponse {
+        let res = self
+            .mcp
+            .capture_screen_context(&self.policy, req.approval_token.as_ref())
+            .await;
+
+        if !res.ok
+            && (res.status == "secret_path_denied"
+                || res.status.contains("invalid_approval_token")
+                || res.status.contains("approval_required"))
+        {
+            let target = res
+                .data
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("screen.capture_context");
+            return denied_card_response(
+                turn_id,
+                req.silent_mode,
+                "screen.capture_context",
+                target,
+                res.status,
+            );
+        }
+
+        let subtitle = res
+            .data
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let spoken_msg = if res.ok {
+            "Ekran bağlamı yakalandı ve analiz için hazır.".to_string()
+        } else {
+            res.summary.clone()
+        };
+
+        AgentResponse {
+            turn_id,
+            surface_mode: SurfaceMode::Ambient,
+            spoken_text: spoken(req.silent_mode, &spoken_msg),
+            cards: vec![Card {
+                id: format!("card_{}", Uuid::new_v4()),
+                card_type: CardType::Summary,
+                title: "Ekran Bağlamı".to_string(),
+                subtitle,
+                body: Some(res.summary),
+                status: Some(res.status),
+                items: Vec::new(),
+                actions: Vec::new(),
+            }],
+            embedded_surface: None,
+        }
+    }
+
+    async fn handle_install_app_turn(
+        &self,
+        turn_id: String,
+        req: &AgentTurnRequest,
+    ) -> AgentResponse {
+        let app_name = extract_install_app_target(&req.utterance);
+        let decision =
+            self.policy
+                .evaluate("app.install_flatpak", &app_name, req.approval_token.as_ref());
+
+        if !decision.allowed {
+            return denied_card_response(
+                turn_id,
+                req.silent_mode,
+                "flatpak.install_app",
+                &app_name,
+                decision.reason,
+            );
+        }
+
+        if req.approval_token.is_some() {
+            let res = self
+                .mcp
+                .install_flatpak_app(&self.policy, &app_name, req.approval_token.as_ref())
+                .await;
+            return AgentResponse {
+                turn_id,
+                surface_mode: SurfaceMode::Ambient,
+                spoken_text: spoken(req.silent_mode, &res.summary),
+                cards: vec![Card {
+                    id: format!("card_{}", Uuid::new_v4()),
+                    card_type: CardType::Summary,
+                    title: "Flatpak Kurulumu".to_string(),
+                    subtitle: Some(app_name),
+                    body: Some(res.summary),
+                    status: Some(res.status),
+                    items: Vec::new(),
+                    actions: Vec::new(),
+                }],
+                embedded_surface: None,
+            };
+        }
+
+        AgentResponse {
+            turn_id,
+            surface_mode: SurfaceMode::Ambient,
+            spoken_text: spoken(
+                req.silent_mode,
+                &format!("{app_name} uygulamasını kurmak için onay kartı hazırlandı."),
+            ),
+            cards: vec![Card {
+                id: format!("card_{}", Uuid::new_v4()),
+                card_type: CardType::ActionList,
+                title: "Uygulama Kurulumu".to_string(),
+                subtitle: Some(app_name.clone()),
+                body: Some(format!(
+                    "'{app_name}' uygulamasını Flatpak üzerinden kurmak için onaylayın (Tier 1)."
+                )),
+                status: Some("confirm_required".to_string()),
+                items: vec![CardItem {
+                    title: "Hedef Uygulama".to_string(),
+                    detail: app_name.clone(),
+                    severity: Some(CardSeverity::Medium),
+                }],
+                actions: vec![CardAction {
+                    id: "install_flatpak_app".to_string(),
+                    label: format!("{app_name} Kur"),
+                    tier: RiskTier::Tier1Confirm.as_u8(),
+                    tool: Some("flatpak.install_app".to_string()),
+                    target: Some(app_name),
+                }],
+            }],
+            embedded_surface: None,
+        }
+    }
+
     async fn search_memory(&self, query: &str) -> Vec<MemorySearchHit> {
         let Some(ref sock) = self.memory_socket else {
             return Vec::new();
@@ -1218,6 +1748,27 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
             },
             Err(e) => JsonRpcResponse::err(req.id, -32602, format!("Invalid params: {e}"), None),
         },
+        "agent.get_config" => {
+            let cfg = daemon.get_config();
+            match serde_json::to_value(cfg) {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, e.to_string(), None),
+            }
+        }
+        "agent.set_config" => match daemon.update_config_from_json(req.params) {
+            Ok(cfg) => match serde_json::to_value(cfg) {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, e.to_string(), None),
+            },
+            Err((code, msg)) => JsonRpcResponse::err(req.id, code, msg, None),
+        },
+        "agent.get_telemetry" => {
+            let telemetry = daemon.get_telemetry().await;
+            match serde_json::to_value(telemetry) {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, e.to_string(), None),
+            }
+        }
         other => JsonRpcResponse::err(req.id, -32601, format!("Method not found: {other}"), None),
     }
 }
@@ -1350,6 +1901,92 @@ fn is_document_intent(norm: &str) -> bool {
         || norm.contains("contract")
         || contains_word(norm, "pdf")
         || norm.contains("belge")
+}
+
+fn is_note_intent(norm: &str) -> bool {
+    norm.contains("not al") || norm.contains("note:")
+}
+
+fn is_list_apps_intent(norm: &str) -> bool {
+    norm.contains("yüklü uygulamalar")
+        || norm.contains("yuklu uygulamalar")
+        || norm.contains("list apps")
+}
+
+fn is_install_app_intent(norm: &str) -> bool {
+    norm.contains("uygulama kur") || contains_word(norm, "install")
+}
+
+fn is_screen_capture_intent(norm: &str) -> bool {
+    let has_screen = norm.contains("ekran") || contains_word(norm, "screen");
+    let has_capture_cue = norm.contains("hatayı")
+        || norm.contains("hatayi")
+        || norm.contains("açıkla")
+        || norm.contains("acikla")
+        || norm.contains("capture");
+    has_screen && has_capture_cue
+}
+
+fn detect_power_profile(battery_percent: u8, battery_state: &str) -> String {
+    if battery_percent < 20 && !battery_state.eq_ignore_ascii_case("charging") {
+        return "power-saver".to_string();
+    }
+    if let Ok(profile) = std::fs::read_to_string("/sys/firmware/acpi/platform_profile") {
+        let trimmed = profile.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    "balanced".to_string()
+}
+
+fn check_voice_models_ready() -> bool {
+    let model_dir = std::env::var("AIOS_MODEL_DIR")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_MODEL_DIR));
+
+    if !model_dir.is_dir() {
+        return false;
+    }
+
+    let mut has_whisper = false;
+    let mut has_piper = false;
+    for dir in [
+        model_dir.clone(),
+        model_dir.join("whisper"),
+        model_dir.join("piper"),
+    ] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(lower) = path.file_name().and_then(|n| n.to_str()).map(str::to_ascii_lowercase)
+            else {
+                continue;
+            };
+            if (lower.ends_with(".bin") || lower.ends_with(".gguf"))
+                && (lower.starts_with("ggml-") || lower.contains("whisper"))
+            {
+                has_whisper = true;
+            } else if lower.ends_with(".onnx")
+                && (lower.starts_with("tr_")
+                    || lower.starts_with("tr-")
+                    || lower.starts_with("en_")
+                    || lower.starts_with("en-"))
+            {
+                has_piper = true;
+            }
+        }
+    }
+
+    has_whisper && has_piper
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1547,6 +2184,55 @@ fn extract_bluetooth_device(utterance: &str) -> String {
 
     if kept.is_empty() {
         "Bluetooth Headset".to_string()
+    } else {
+        kept.join(" ")
+    }
+}
+
+fn extract_note_text(utterance: &str) -> String {
+    let lower = normalize_turkish_lower(utterance);
+    for marker in ["note:", "not al:", "not al"] {
+        if let Some(byte_idx) = lower.find(marker) {
+            let after_byte = byte_idx + marker.len();
+            if let Some(rest) = utterance.get(after_byte..) {
+                let cleaned = rest.trim_start_matches(|c: char| matches!(c, ':' | '-' | ' ' | '\t'));
+                if !cleaned.trim().is_empty() {
+                    return cleaned.trim().to_string();
+                }
+            }
+        }
+    }
+    utterance.trim().to_string()
+}
+
+fn extract_install_app_target(utterance: &str) -> String {
+    if let Some(q) = extract_quoted(utterance) {
+        return q;
+    }
+    const STOP_WORDS: &[&str] = &[
+        "uygulama",
+        "uygulaması",
+        "uygulamasını",
+        "uygulamasini",
+        "kur",
+        "install",
+        "flatpak",
+        "app",
+        "lütfen",
+        "lutfen",
+        "please",
+    ];
+    let kept: Vec<&str> = utterance
+        .split_whitespace()
+        .map(|t| t.trim_matches(|c: char| matches!(c, ',' | ';' | ':' | '!' | '?')))
+        .filter(|tok| {
+            let lower = normalize_turkish_lower(tok);
+            !tok.is_empty() && !STOP_WORDS.contains(&lower.as_str())
+        })
+        .collect();
+
+    if kept.is_empty() {
+        "unknown_app".to_string()
     } else {
         kept.join(" ")
     }
@@ -1933,5 +2619,211 @@ mod tests {
         assert_eq!(close_en.surface_mode, SurfaceMode::Ambient);
         assert_eq!(close_en.cards[0].card_type, CardType::Summary);
         assert_eq!(close_en.spoken_text, "");
+    }
+
+    #[tokio::test]
+    async fn uds_rpc_get_config_and_set_config_persist_and_sync_air_gapped_mode() {
+        let dir = tempdir().unwrap();
+        let sock = dir.path().join("agent-config.sock");
+        let cfg_path = dir.path().join("aios-config.json");
+
+        let policy = Arc::new(PolicyEngine::new("cfg-secret", None));
+        let tools = Arc::new(MockOsToolBridge::new());
+        let router = Arc::new(llm::HybridLlmRouter::new(None, None, false));
+        let daemon = Arc::new(
+            AgentDaemon::new(policy, tools, None)
+                .with_config_path(cfg_path.clone())
+                .with_llm_router(Arc::clone(&router)),
+        );
+        let handle = Arc::clone(&daemon).serve_uds(sock.clone()).await.unwrap();
+
+        // 1. agent.get_config returns defaults initially.
+        let get_resp = uds_rpc_call(&sock, &JsonRpcRequest::new("agent.get_config", json!({})))
+            .await
+            .unwrap();
+        assert!(get_resp.error.is_none());
+        let initial: RuntimeConfig = serde_json::from_value(get_resp.result.unwrap()).unwrap();
+        assert!(!initial.air_gapped_mode);
+        assert!(initial.wake_word_enabled);
+        assert!(!router.is_air_gapped());
+
+        // 2. agent.set_config updates config, persists to disk, and syncs air_gapped_mode.
+        let updated_payload = RuntimeConfig {
+            air_gapped_mode: true,
+            local_llm_url: "http://127.0.0.1:11434".to_string(),
+            cloud_llm_url: Some("https://cloud.example/v1".to_string()),
+            wake_word_enabled: false,
+        };
+        let set_resp = uds_rpc_call(
+            &sock,
+            &JsonRpcRequest::new(
+                "agent.set_config",
+                serde_json::to_value(&updated_payload).unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(set_resp.error.is_none());
+        let returned: RuntimeConfig = serde_json::from_value(set_resp.result.unwrap()).unwrap();
+        assert_eq!(returned, updated_payload);
+        assert!(router.is_air_gapped());
+
+        // Verify persisted JSON on disk.
+        let reloaded = RuntimeConfig::load_from_path(&cfg_path);
+        assert_eq!(reloaded, updated_payload);
+
+        // Verify subsequent agent.get_config reflects the update.
+        let get_after = uds_rpc_call(&sock, &JsonRpcRequest::new("agent.get_config", json!({})))
+            .await
+            .unwrap();
+        let after_cfg: RuntimeConfig = serde_json::from_value(get_after.result.unwrap()).unwrap();
+        assert_eq!(after_cfg, updated_payload);
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn uds_rpc_get_telemetry_queries_battery_and_returns_mcp_tools() {
+        let dir = tempdir().unwrap();
+        let sock = dir.path().join("agent-telemetry.sock");
+        let cfg_path = dir.path().join("aios-config.json");
+
+        let policy = Arc::new(PolicyEngine::new("tel-secret", None));
+        let tools = Arc::new(MockOsToolBridge::new());
+        tools.set_mock_battery(15, "Discharging");
+        tools.connect_bluetooth("Keychron K2").await.unwrap();
+
+        let daemon = Arc::new(
+            AgentDaemon::new(policy, tools, None).with_config_path(cfg_path),
+        );
+        let handle = Arc::clone(&daemon).serve_uds(sock.clone()).await.unwrap();
+
+        let resp = uds_rpc_call(&sock, &JsonRpcRequest::new("agent.get_telemetry", json!({})))
+            .await
+            .unwrap();
+        assert!(resp.error.is_none());
+        let val = resp.result.unwrap();
+        assert_eq!(val["battery_percent"], 15);
+        assert_eq!(val["battery_state"], "Discharging");
+        assert_eq!(val["wifi_enabled"], true);
+        assert_eq!(val["bluetooth_connected"], true);
+        assert_eq!(val["power_profile"], "power-saver");
+        assert_eq!(val["llm_ready"], false);
+        assert!(val["voice_models_ready"].is_boolean());
+
+        let mcp_tools = val["mcp_tools"].as_array().expect("mcp_tools array");
+        assert_eq!(mcp_tools.len(), 4);
+        assert!(mcp_tools.iter().any(|t| t["name"] == "flatpak.list_apps"));
+        assert!(mcp_tools.iter().any(|t| t["name"] == "flatpak.install_app"));
+        assert!(mcp_tools.iter().any(|t| t["name"] == "screen.capture_context"));
+        assert!(mcp_tools.iter().any(|t| t["name"] == "notes.quick_capture"));
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn handle_turn_routes_mcp_notes_apps_screen_and_install_intents() {
+        let dir = tempdir().unwrap();
+        let notes_dir = dir.path().join("notes");
+        let cfg_path = dir.path().join("aios-config.json");
+        let policy = Arc::new(PolicyEngine::new("mcp-turn-secret", None));
+        let tools = Arc::new(MockOsToolBridge::new());
+        let daemon = AgentDaemon::new(policy, tools, None)
+            .with_config_path(cfg_path)
+            .with_mcp_registry(mcp::McpRegistry::new().with_notes_dir(&notes_dir));
+
+        // 1. "not al" / "note:" -> notes.quick_capture -> CardType::Summary
+        let note_tr = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "not al: yarın saat 10:00 sunum var".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(note_tr.cards[0].card_type, CardType::Summary);
+        assert_eq!(note_tr.cards[0].status.as_deref(), Some("ok"));
+
+        let note_en = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "note: check pipewire latency".to_string(),
+                silent_mode: true,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(note_en.cards[0].card_type, CardType::Summary);
+        assert_eq!(note_en.spoken_text, "");
+        let saved_notes = std::fs::read_to_string(notes_dir.join("quick-notes.md")).unwrap();
+        assert!(saved_notes.contains("yarın saat 10:00 sunum var"));
+        assert!(saved_notes.contains("check pipewire latency"));
+
+        // 2. "yüklü uygulamalar" / "list apps" -> flatpak.list_apps -> CardType::ActionList
+        let apps_tr = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "yüklü uygulamalar neler?".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(apps_tr.cards[0].card_type, CardType::ActionList);
+
+        let apps_en = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "list apps".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(apps_en.cards[0].card_type, CardType::ActionList);
+
+        // 3. "ekran" + ("hatayı" / "açıkla" / "capture") -> screen.capture_context -> CardType::Summary
+        let screen_tr = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "ekrandaki hatayı açıkla".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(screen_tr.cards[0].card_type, CardType::Summary);
+
+        let screen_cap = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "ekran capture al".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(screen_cap.cards[0].card_type, CardType::Summary);
+
+        // 4. "uygulama kur" / "install" + app name -> Tier 1 flatpak.install_app card/action
+        let install_tr = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "uygulama kur org.mozilla.firefox".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(install_tr.cards[0].card_type, CardType::ActionList);
+        assert_eq!(install_tr.cards[0].actions[0].tier, 1);
+        assert_eq!(
+            install_tr.cards[0].actions[0].tool.as_deref(),
+            Some("flatpak.install_app")
+        );
+        assert_eq!(
+            install_tr.cards[0].actions[0].target.as_deref(),
+            Some("org.mozilla.firefox")
+        );
+
+        let install_en = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "install org.gimp.GIMP".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(install_en.cards[0].actions[0].tier, 1);
+        assert_eq!(
+            install_en.cards[0].actions[0].target.as_deref(),
+            Some("org.gimp.GIMP")
+        );
     }
 }

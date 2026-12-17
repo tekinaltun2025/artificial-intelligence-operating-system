@@ -81,6 +81,32 @@ export interface AgentTurnRequest {
   approval_token?: ApprovalToken;
 }
 
+export interface AgentConfig {
+  air_gapped_mode: boolean;
+  local_llm_url: string;
+  cloud_llm_url?: string | null;
+  wake_word_enabled: boolean;
+}
+
+export interface SystemTelemetry {
+  battery_percent: number;
+  battery_state: string;
+  wifi_enabled: boolean;
+  bluetooth_connected: boolean;
+  power_profile: string;
+  llm_ready: boolean;
+  voice_models_ready: boolean;
+}
+
+export interface VoiceModelStatus {
+  whisper_ready: boolean;
+  piper_ready: boolean;
+  vad_ready?: boolean;
+  memory_ready?: boolean;
+  whisper_model?: string;
+  piper_voice?: string;
+}
+
 export type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking';
 
 export type ShellUxState =
@@ -98,8 +124,12 @@ export type IpcRequestMethod =
   | 'voice.speak'
   | 'voice.set_battery'
   | 'voice.get_state'
+  | 'voice.get_models'
   | 'agent.turn'
   | 'agent.approve'
+  | 'agent.get_config'
+  | 'agent.set_config'
+  | 'agent.get_telemetry'
   | 'memory.index'
   | 'memory.search'
   | 'surface.command';

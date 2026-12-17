@@ -1,6 +1,7 @@
 //! Hybrid 3-tier LLM router (`Tier 0 Deterministic -> Tier 1 Local -> Tier 2 Cloud`),
 //! OpenAI-compatible chat completions client, and runtime OS-agent system prompt.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -369,7 +370,7 @@ fn parse_agent_response_json(content: &str, silent_mode: bool) -> Result<AgentRe
 pub struct HybridLlmRouter {
     tier1_local: Option<Arc<dyn LlmProvider>>,
     tier2_cloud: Option<Arc<dyn LlmProvider>>,
-    air_gapped_mode: bool,
+    air_gapped_mode: Arc<AtomicBool>,
     low_battery_local_only: bool,
 }
 
@@ -378,7 +379,7 @@ impl std::fmt::Debug for HybridLlmRouter {
         f.debug_struct("HybridLlmRouter")
             .field("has_tier1_local", &self.tier1_local.is_some())
             .field("has_tier2_cloud", &self.tier2_cloud.is_some())
-            .field("air_gapped_mode", &self.air_gapped_mode)
+            .field("air_gapped_mode", &self.is_air_gapped())
             .field("low_battery_local_only", &self.low_battery_local_only)
             .finish()
     }
@@ -393,7 +394,7 @@ impl HybridLlmRouter {
         Self {
             tier1_local,
             tier2_cloud,
-            air_gapped_mode,
+            air_gapped_mode: Arc::new(AtomicBool::new(air_gapped_mode)),
             low_battery_local_only: true,
         }
     }
@@ -404,7 +405,17 @@ impl HybridLlmRouter {
     }
 
     pub fn is_air_gapped(&self) -> bool {
-        self.air_gapped_mode
+        self.air_gapped_mode.load(Ordering::SeqCst)
+    }
+
+    /// Dynamically updates `air_gapped_mode` at runtime (e.g. from `agent.set_config`).
+    pub fn set_air_gapped(&self, enabled: bool) {
+        self.air_gapped_mode.store(enabled, Ordering::SeqCst);
+    }
+
+    /// Returns `true` if at least one active LLM provider is available under current air-gap state.
+    pub fn is_ready(&self) -> bool {
+        self.tier1_local.is_some() || (!self.is_air_gapped() && self.tier2_cloud.is_some())
     }
 
     pub fn low_battery_local_only(&self) -> bool {
@@ -471,7 +482,7 @@ impl HybridLlmRouter {
         context: Option<&str>,
     ) -> Result<(ModelTier, AgentResponse), String> {
         let Some(ref local) = self.tier1_local else {
-            let reason = if self.air_gapped_mode {
+            let reason = if self.is_air_gapped() {
                 "air_gapped_local_unavailable"
             } else {
                 "low_battery_local_unavailable"
@@ -494,7 +505,7 @@ impl HybridLlmRouter {
         prefer_cloud: bool,
         context: Option<&str>,
     ) -> Result<(ModelTier, AgentResponse), String> {
-        if self.air_gapped_mode {
+        if self.is_air_gapped() {
             return self
                 .route_complex_turn_local_only(utterance, silent_mode, context)
                 .await;

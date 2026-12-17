@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 /// Voice Activity Detection engine operating on 16kHz mono 16-bit PCM frames
 /// (typically 20-30ms = 320-480 samples per frame).
 pub trait VadEngine: Send + Sync {
@@ -154,7 +156,7 @@ impl VadEngine for AdaptiveEnergyVad {
 
 /// Inventory of local offline STT (`whisper.cpp`) and TTS (`Piper`) models discovered
 /// under a model directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelInventory {
     pub model_dir: PathBuf,
     pub whisper_model: Option<PathBuf>,

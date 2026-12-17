@@ -1,0 +1,61 @@
+# AppArmor LSM confinement profile for AI-Native OS Shell Host (aios-shell-host)
+# Target binary: /opt/aios/bin/aios-shell-host
+
+abi <abi/3.0>,
+#include <tunables/global>
+
+profile opt.aios.bin.aios-shell-host /opt/aios/bin/aios-shell-host flags=(attach_disconnected, complain) {
+  #include <abstractions/base>
+  #include <abstractions/fonts>
+  #include <abstractions/freedesktop.org>
+  #include <abstractions/nameservice>
+  #include <abstractions/ssl_certs>
+
+  # Sensitive credential and host secret denials
+  deny /**/.ssh/** rwklmx,
+  deny /**/.env rwklmx,
+  deny /**/.env.* rwklmx,
+  deny /etc/shadow rwklmx,
+  deny /etc/gshadow rwklmx,
+
+  # Executable and AIOS static shell assets
+  /opt/aios/bin/aios-shell-host mr,
+  /opt/aios/** r,
+  /opt/aios/shell/** r,
+
+  # Wayland, GTK4, and WebKitGTK runtime libraries & helper processes
+  /usr/lib/** mr,
+  /lib/** mr,
+  /usr/libexec/** rix,
+  /usr/lib/*/webkitgtk-6.0/** rix,
+  /usr/lib/*/gstreamer-1.0/** mr,
+  /usr/share/** r,
+  /etc/fonts/** r,
+  /etc/gtk-4.0/** r,
+  /etc/xdg/** r,
+  /var/cache/fontconfig/** rw,
+
+  # Wayland compositor, AIOS IPC, and desktop session sockets
+  owner /run/user/*/wayland-* rw,
+  owner /run/user/*/aios/ rw,
+  owner /run/user/*/aios/** rw,
+  owner /run/user/*/dconf/** rw,
+  owner /run/user/*/at-spi/** rw,
+  owner @{HOME}/.cache/aios/** rwk,
+  owner @{HOME}/.cache/webkitgtk/** rwk,
+  owner /tmp/aios-* rw,
+  owner /tmp/aios-*/** rw,
+
+  # GPU acceleration and shared memory surfaces
+  /dev/dri/ r,
+  /dev/dri/** rw,
+  /dev/shm/** rw,
+  /proc/*/maps r,
+  /sys/devices/**/drm/** r,
+
+  # Loopback WebSocket RPC (127.0.0.1:7420) and Wayland Unix sockets
+  network unix stream,
+  network unix dgram,
+  network inet stream,
+  network inet6 stream,
+}

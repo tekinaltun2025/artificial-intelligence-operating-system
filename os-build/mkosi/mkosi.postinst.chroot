@@ -13,11 +13,23 @@ mkdir -p /var/lib/systemd/linger /var/lib/aios/models /etc/systemd/user/default.
 touch /var/lib/systemd/linger/aios
 chown -R aios:aios /var/lib/aios
 
-for unit in memoryd.service voiced.service os-agentd.service aios-bridge.service ai-shell.service; do
+for unit in memoryd.service voiced.service os-agentd.service aios-bridge.service ai-shell.service llama-server.service; do
   if [[ -f "/usr/lib/systemd/user/${unit}" ]]; then
     ln -sf "/usr/lib/systemd/user/${unit}" "/etc/systemd/user/default.target.wants/${unit}"
   fi
 done
+
+# Stage labwc configuration for user aios
+if [[ -d /etc/aios/labwc ]]; then
+  mkdir -p /home/aios/.config/labwc
+  cp -a /etc/aios/labwc/. /home/aios/.config/labwc/
+  chown -R aios:aios /home/aios/.config
+fi
+
+# Configure Flathub Flatpak remote (skipped safely if offline)
+if command -v flatpak >/dev/null 2>&1; then
+  flatpak remote-add --if-not-exists --no-gpg-verify flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
+fi
 
 # Enable core system services.
 systemctl enable NetworkManager.service 2>/dev/null || true
