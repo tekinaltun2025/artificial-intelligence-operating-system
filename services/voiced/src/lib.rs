@@ -1,6 +1,7 @@
 //! Voice perception and streaming TTS/barge-in daemon library.
 
 pub mod adapters;
+pub mod vad;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

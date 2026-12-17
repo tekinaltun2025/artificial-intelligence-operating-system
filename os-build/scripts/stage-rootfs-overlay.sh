@@ -88,6 +88,14 @@ GREETD_CFG="${OS_BUILD_DIR}/greetd/config.toml"
 OS_RELEASE="${OS_BUILD_DIR}/branding/os-release"
 SYSTEMD_DIR="${OS_BUILD_DIR}/systemd"
 
+APPARMOR_DIR="${OS_BUILD_DIR}/apparmor"
+APPARMOR_PROFILES=(
+  opt.aios.bin.voiced
+  opt.aios.bin.memoryd
+  opt.aios.bin.os-agentd
+  opt.aios.bin.aios-bridge
+)
+
 REQUIRED_FILES=(
   "$NIRI_CFG"
   "$SURFACE_CTL"
@@ -98,6 +106,10 @@ REQUIRED_FILES=(
   "${SYSTEMD_DIR}/memoryd.service"
   "${SYSTEMD_DIR}/os-agentd.service"
   "${SYSTEMD_DIR}/ai-shell.service"
+  "${APPARMOR_DIR}/opt.aios.bin.voiced"
+  "${APPARMOR_DIR}/opt.aios.bin.memoryd"
+  "${APPARMOR_DIR}/opt.aios.bin.os-agentd"
+  "${APPARMOR_DIR}/opt.aios.bin.aios-bridge"
 )
 
 for req in "${REQUIRED_FILES[@]}"; do
@@ -113,12 +125,13 @@ install -d -m 0755 \
   "${STAGE_ROOT}/opt/aios/bin" \
   "${STAGE_ROOT}/opt/aios/shell" \
   "${STAGE_ROOT}/etc/aios/niri" \
+  "${STAGE_ROOT}/etc/apparmor.d" \
   "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d" \
   "${STAGE_ROOT}/etc/greetd" \
   "${STAGE_ROOT}/usr/lib/systemd/user"
 
-# 1. Compiled Rust daemon binaries
-BINARIES=(voiced memoryd os-agentd aios-bridge)
+# 1. Compiled Rust daemon & shell-host binaries
+BINARIES=(voiced memoryd os-agentd aios-bridge aios-shell-host)
 declare -A BINARY_SOURCES=()
 for bin in "${BINARIES[@]}"; do
   src_bin="$(resolve_binary "$bin")"
@@ -143,6 +156,11 @@ install -m 0644 "$OS_RELEASE" "${STAGE_ROOT}/etc/os-release"
 # 6. systemd user service units
 for unit in voiced.service memoryd.service os-agentd.service ai-shell.service; do
   install -m 0644 "${SYSTEMD_DIR}/${unit}" "${STAGE_ROOT}/usr/lib/systemd/user/${unit}"
+done
+
+# 7. AppArmor LSM confinement profiles
+for profile in "${APPARMOR_PROFILES[@]}"; do
+  install -m 0644 "${APPARMOR_DIR}/${profile}" "${STAGE_ROOT}/etc/apparmor.d/${profile}"
 done
 
 # Verification manifest
@@ -184,6 +202,10 @@ CONFIG_MANIFEST=(
   "/usr/lib/systemd/user/memoryd.service|os-build/systemd/memoryd.service"
   "/usr/lib/systemd/user/os-agentd.service|os-build/systemd/os-agentd.service"
   "/usr/lib/systemd/user/ai-shell.service|os-build/systemd/ai-shell.service"
+  "/etc/apparmor.d/opt.aios.bin.voiced|os-build/apparmor/opt.aios.bin.voiced"
+  "/etc/apparmor.d/opt.aios.bin.memoryd|os-build/apparmor/opt.aios.bin.memoryd"
+  "/etc/apparmor.d/opt.aios.bin.os-agentd|os-build/apparmor/opt.aios.bin.os-agentd"
+  "/etc/apparmor.d/opt.aios.bin.aios-bridge|os-build/apparmor/opt.aios.bin.aios-bridge"
 )
 
 for entry in "${CONFIG_MANIFEST[@]}"; do

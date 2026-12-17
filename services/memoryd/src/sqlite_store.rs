@@ -1,28 +1,42 @@
-//! Persistent SQLite + FTS5 memory store implementing `VectorIndex`.
+//! Persistent SQLite + FTS5 + dense vector RRF memory store implementing `VectorIndex`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use aios_protocol::{MemoryDocument, MemorySearchHit, MemorySearchQuery};
 use rusqlite::{params, Connection};
 
+use crate::embeddings::{
+    cosine_similarity, decode_embedding_blob, encode_embedding_blob, Embedder, LocalTrigramEmbedder,
+};
 use crate::{extract_snippet, is_secret_path, push_normalized_char, tokenize, VectorIndex};
 
-/// Persistent SQLite + FTS5 (`unicode61`) memory index implementing `VectorIndex`.
+const RRF_K: f64 = 60.0;
+const DENSE_COSINE_THRESHOLD: f32 = 0.08;
+
+/// Persistent SQLite + FTS5 (`unicode61`) + dense vector RRF memory index implementing `VectorIndex`.
 pub struct SqliteFtsMemoryStore {
     conn: Mutex<Connection>,
+    embedder: Arc<dyn Embedder>,
 }
 
 impl std::fmt::Debug for SqliteFtsMemoryStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SqliteFtsMemoryStore").finish_non_exhaustive()
+        f.debug_struct("SqliteFtsMemoryStore")
+            .field("dims", &self.embedder.dims())
+            .finish_non_exhaustive()
     }
 }
 
 impl SqliteFtsMemoryStore {
-    /// Opens (or creates) a persistent SQLite FTS5 memory database at `path`.
+    /// Opens (or creates) a persistent SQLite FTS5 + vector memory database at `path`.
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_with_embedder(path, Arc::new(LocalTrigramEmbedder::default()))
+    }
+
+    /// Opens (or creates) a persistent SQLite FTS5 + vector memory database with a custom `Embedder`.
+    pub fn open_with_embedder(path: &Path, embedder: Arc<dyn Embedder>) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent).map_err(|err| {
@@ -44,17 +58,30 @@ impl SqliteFtsMemoryStore {
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
 
-        Self::from_connection(conn)
+        Self::from_connection(conn, embedder)
     }
 
-    /// Opens an in-memory SQLite FTS5 database (useful for ephemeral runs and tests).
+    /// Opens an in-memory SQLite FTS5 + vector database (useful for ephemeral runs and tests).
     pub fn open_in_memory() -> Result<Self, String> {
+        Self::open_in_memory_with_embedder(Arc::new(LocalTrigramEmbedder::default()))
+    }
+
+    /// Opens an in-memory SQLite FTS5 + vector database with a custom `Embedder`.
+    pub fn open_in_memory_with_embedder(embedder: Arc<dyn Embedder>) -> Result<Self, String> {
         let conn = Connection::open_in_memory()
             .map_err(|err| format!("failed to open in-memory SQLite database: {err}"))?;
-        Self::from_connection(conn)
+        Self::from_connection(conn, embedder)
     }
 
-    fn from_connection(conn: Connection) -> Result<Self, String> {
+    fn from_connection(conn: Connection, embedder: Arc<dyn Embedder>) -> Result<Self, String> {
+        Self::init_schema(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            embedder,
+        })
+    }
+
+    fn init_schema(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS documents (
@@ -73,13 +100,14 @@ impl SqliteFtsMemoryStore {
                 tags,
                 tokenize='unicode61'
             );
+
+            CREATE TABLE IF NOT EXISTS document_vectors (
+                id TEXT PRIMARY KEY,
+                embedding BLOB NOT NULL
+            );
             "#,
         )
-        .map_err(|err| format!("failed to initialize SQLite FTS5 schema: {err}"))?;
-
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        .map_err(|err| format!("failed to initialize SQLite FTS5 schema: {err}"))
     }
 
     fn build_fts_query(query_tokens: &[String]) -> Option<String> {
@@ -264,6 +292,10 @@ impl VectorIndex for SqliteFtsMemoryStore {
             .collect::<Vec<_>>()
             .join(" ");
 
+        let embed_input = format!("{}\n{}\n{}", doc.title, doc.tags.join(" "), doc.content);
+        let embedding = self.embedder.embed(&embed_input);
+        let embedding_blob = encode_embedding_blob(&embedding);
+
         let mut conn = self
             .conn
             .lock()
@@ -298,6 +330,12 @@ impl VectorIndex for SqliteFtsMemoryStore {
         )
         .map_err(|err| format!("failed to insert FTS5 row '{}': {err}", doc.id))?;
 
+        tx.execute(
+            "INSERT OR REPLACE INTO document_vectors (id, embedding) VALUES (?1, ?2)",
+            params![doc.id, embedding_blob],
+        )
+        .map_err(|err| format!("failed to upsert vector row '{}': {err}", doc.id))?;
+
         tx.commit()
             .map_err(|err| format!("failed to commit SQLite upsert: {err}"))?;
 
@@ -314,8 +352,11 @@ impl VectorIndex for SqliteFtsMemoryStore {
             return Vec::new();
         };
 
+        let candidate_limit = (query.limit.saturating_mul(4)).max(50);
+
+        // 1. FTS5 BM25 ranked hits.
+        let mut fts_ranked: Vec<(String, String, String, String, f64)> = Vec::new();
         if let Some(fts_expr) = Self::build_fts_query(&query_tokens) {
-            let candidate_limit = (query.limit.saturating_mul(4)).max(50) as i64;
             let sql = "
                 SELECT d.id, d.path, d.title, d.content, d.tags_json,
                        bm25(documents_fts, 2.0, 1.0, 1.5) AS rank
@@ -327,7 +368,7 @@ impl VectorIndex for SqliteFtsMemoryStore {
             ";
 
             if let Ok(mut stmt) = conn.prepare(sql) {
-                if let Ok(rows) = stmt.query_map(params![fts_expr, candidate_limit], |row| {
+                if let Ok(rows) = stmt.query_map(params![fts_expr, candidate_limit as i64], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
@@ -337,42 +378,111 @@ impl VectorIndex for SqliteFtsMemoryStore {
                         row.get::<_, f64>(5)?,
                     ))
                 }) {
-                    let mut deduped: HashMap<String, MemorySearchHit> = HashMap::new();
+                    let mut seen_ids = HashSet::new();
                     for row in rows.flatten() {
                         let (id, path, title, content, tags_json, rank) = row;
+                        if !seen_ids.insert(id.clone()) {
+                            continue;
+                        }
                         let tags: Vec<String> =
                             serde_json::from_str(&tags_json).unwrap_or_default();
                         let bm25_pos = (-rank).max(0.0);
                         let (coverage_boost, title_boost, tag_boost) =
                             Self::compute_boosts(&query_tokens, &title, &content, &tags);
-                        let score = (bm25_pos + coverage_boost + title_boost + tag_boost).max(0.001);
-                        let snippet = extract_snippet(&content, &query_tokens);
-
-                        deduped.entry(id.clone()).or_insert(MemorySearchHit {
-                            id,
-                            path,
-                            title,
-                            snippet,
-                            score,
-                        });
+                        let fts_score =
+                            (bm25_pos + coverage_boost + title_boost + tag_boost).max(0.001);
+                        fts_ranked.push((id, path, title, content, fts_score));
                     }
-
-                    if !deduped.is_empty() {
-                        let mut hits: Vec<MemorySearchHit> = deduped.into_values().collect();
-                        hits.sort_by(|a, b| {
-                            b.score
-                                .partial_cmp(&a.score)
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                                .then_with(|| a.id.cmp(&b.id))
-                        });
-                        hits.truncate(query.limit);
-                        return hits;
-                    }
+                    fts_ranked.sort_by(|a, b| {
+                        b.4.partial_cmp(&a.4)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then_with(|| a.0.cmp(&b.0))
+                    });
                 }
             }
         }
 
-        // Fallback substring scan if FTS query yielded empty (e.g., partial token / punctuation).
+        // 2. Dense cosine similarity ranked hits across `document_vectors` (cosine > 0.08).
+        let query_vec = self.embedder.embed(&query.query);
+        let mut dense_ranked: Vec<(String, String, String, String, f32)> = Vec::new();
+        if !query_vec.is_empty() {
+            let sql = "
+                SELECT d.id, d.path, d.title, d.content, v.embedding
+                FROM document_vectors v
+                JOIN documents d ON d.id = v.id
+                ORDER BY d.id ASC
+            ";
+            if let Ok(mut stmt) = conn.prepare(sql) {
+                if let Ok(rows) = stmt.query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Vec<u8>>(4)?,
+                    ))
+                }) {
+                    for row in rows.flatten() {
+                        let (id, path, title, content, blob) = row;
+                        let doc_vec = decode_embedding_blob(&blob);
+                        let cosine = cosine_similarity(&query_vec, &doc_vec);
+                        if cosine > DENSE_COSINE_THRESHOLD {
+                            dense_ranked.push((id, path, title, content, cosine));
+                        }
+                    }
+                    dense_ranked.sort_by(|a, b| {
+                        b.4.partial_cmp(&a.4)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then_with(|| a.0.cmp(&b.0))
+                    });
+                    dense_ranked.truncate(candidate_limit);
+                }
+            }
+        }
+
+        // 3. Reciprocal Rank Fusion (RRF, k = 60.0) combining FTS5 BM25 + dense vector hits.
+        let mut rrf_scores: HashMap<String, f64> = HashMap::new();
+        let mut doc_meta: HashMap<String, (String, String, String)> = HashMap::new();
+
+        for (rank, (id, path, title, content, _)) in fts_ranked.into_iter().enumerate() {
+            let rrf = 1.0 / (RRF_K + (rank as f64) + 1.0);
+            *rrf_scores.entry(id.clone()).or_insert(0.0) += rrf;
+            doc_meta.entry(id).or_insert((path, title, content));
+        }
+
+        for (rank, (id, path, title, content, _)) in dense_ranked.into_iter().enumerate() {
+            let rrf = 1.0 / (RRF_K + (rank as f64) + 1.0);
+            *rrf_scores.entry(id.clone()).or_insert(0.0) += rrf;
+            doc_meta.entry(id).or_insert((path, title, content));
+        }
+
+        if !rrf_scores.is_empty() {
+            let mut hits: Vec<MemorySearchHit> = rrf_scores
+                .into_iter()
+                .filter_map(|(id, score)| {
+                    let (path, title, content) = doc_meta.remove(&id)?;
+                    let snippet = extract_snippet(&content, &query_tokens);
+                    Some(MemorySearchHit {
+                        id,
+                        path,
+                        title,
+                        snippet,
+                        score,
+                    })
+                })
+                .collect();
+
+            hits.sort_by(|a, b| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            hits.truncate(query.limit);
+            return hits;
+        }
+
+        // Fallback substring scan if both FTS5 and dense cosine search yielded empty.
         Self::fallback_substring_search(&conn, &query.query, &query_tokens, query.limit)
     }
 
@@ -385,6 +495,7 @@ impl VectorIndex for SqliteFtsMemoryStore {
         };
 
         let _ = tx.execute("DELETE FROM documents_fts WHERE id = ?1", params![id]);
+        let _ = tx.execute("DELETE FROM document_vectors WHERE id = ?1", params![id]);
         let deleted = tx
             .execute("DELETE FROM documents WHERE id = ?1", params![id])
             .unwrap_or(0);
@@ -597,5 +708,128 @@ mod tests {
             })
             .await;
         assert!(secret_hits.is_empty());
+    }
+
+    #[test]
+    fn rrf_hybrid_search_matches_turkish_agglutinative_variants_via_dense_vectors() {
+        let mut store = SqliteFtsMemoryStore::open_in_memory().unwrap();
+
+        store
+            .upsert(sample_doc(
+                "doc_contract",
+                "/home/user/Documents/hizmet_sozlesmesi.txt",
+                "Hizmet Sözleşmesi",
+                "Taraflar arasında imzalanan bu sözleşme kapsamında ihlal durumunda tazminat ödenir.",
+                &["hukuk", "sözleşme"],
+            ))
+            .unwrap();
+
+        store
+            .upsert(sample_doc(
+                "doc_audio",
+                "/home/user/Notes/pipewire.md",
+                "PipeWire Ses Ayarları",
+                "Laptop mikrofonunda düşük gecikmeli yankı engelleme ve gürültü azaltma yapılandırması.",
+                &["ses", "pipewire"],
+            ))
+            .unwrap();
+
+        store
+            .upsert(sample_doc(
+                "doc_kitchen",
+                "/home/user/Notes/tarif.md",
+                "Yemek Tarifleri",
+                "Zeytinyağlı fasulye ve mercimek çorbası pişirme süresi.",
+                &["mutfak"],
+            ))
+            .unwrap();
+
+        // Query uses agglutinative Turkish inflections ("sözleşmedeki", "tazminatı")
+        // that do NOT match exact FTS5 tokens ("sözleşme", "tazminat").
+        let hits = store.search(&MemorySearchQuery {
+            query: "sözleşmedeki tazminatı".to_string(),
+            limit: 5,
+        });
+
+        assert!(
+            !hits.is_empty(),
+            "dense RRF search must match inflected Turkish query"
+        );
+        assert_eq!(hits[0].id, "doc_contract");
+        assert!(hits[0].score > 0.0);
+
+        // Exact FTS5 + dense overlap must score higher than dense-only hits.
+        let exact_hits = store.search(&MemorySearchQuery {
+            query: "sözleşme tazminat".to_string(),
+            limit: 5,
+        });
+        assert_eq!(exact_hits[0].id, "doc_contract");
+        assert!(
+            exact_hits[0].score > hits[0].score,
+            "exact FTS5+dense RRF score ({}) should beat dense-only RRF score ({})",
+            exact_hits[0].score,
+            hits[0].score
+        );
+    }
+
+    fn build_minimal_pdf(text: &str) -> Vec<u8> {
+        let escaped = text
+            .replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)");
+        let stream_body = format!("BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET\n");
+
+        let obj1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string();
+        let obj2 = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_string();
+        let obj3 = "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n".to_string();
+        let obj4 = format!(
+            "4 0 obj\n<< /Length {} >>\nstream\n{stream_body}endstream\nendobj\n",
+            stream_body.len()
+        );
+        let obj5 = "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_string();
+
+        let mut out = Vec::from(&b"%PDF-1.4\n"[..]);
+        let mut offsets = Vec::with_capacity(5);
+        for obj in [obj1, obj2, obj3, obj4, obj5] {
+            offsets.push(out.len());
+            out.extend_from_slice(obj.as_bytes());
+        }
+
+        let xref_offset = out.len();
+        out.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+        for off in offsets {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    #[tokio::test]
+    async fn pdf_extraction_and_indexing_works_with_real_pdf_file() {
+        let dir = tempdir().unwrap();
+        let pdf_path = dir.path().join("contract_clause.pdf");
+        std::fs::write(&pdf_path, build_minimal_pdf("Aether AI OS Contract Clause 7")).unwrap();
+
+        let store = SqliteFtsMemoryStore::open_in_memory().unwrap();
+        let daemon = MemoryDaemon::with_index(Box::new(store));
+
+        let indexed = daemon.index_directory(dir.path()).await.unwrap();
+        assert_eq!(indexed, 1);
+
+        let hits = daemon
+            .search(MemorySearchQuery {
+                query: "Aether Contract Clause 7".to_string(),
+                limit: 5,
+            })
+            .await;
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].path.ends_with("contract_clause.pdf"));
+        assert!(hits[0].snippet.contains("Aether AI OS Contract Clause 7"));
+        assert!(hits[0].score > 0.0);
     }
 }

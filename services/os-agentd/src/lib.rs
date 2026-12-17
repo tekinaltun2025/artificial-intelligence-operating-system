@@ -1,6 +1,7 @@
 //! Core OS Agent daemon library: deterministic intent routing, policy enforcement,
 //! system tool bridge, and JSON-RPC 2.0 UDS server.
 
+pub mod dbus_bridge;
 pub mod llm;
 pub mod surface;
 

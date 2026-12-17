@@ -2,9 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use aios_policy::PolicyEngine;
+use os_agentd::dbus_bridge::ZbusSystemToolBridge;
 use os_agentd::llm::{HybridLlmRouter, HybridRouterConfig};
 use os_agentd::surface::NiriSurfaceController;
-use os_agentd::{AgentDaemon, LinuxSystemToolBridge};
+use os_agentd::{AgentDaemon, MockOsToolBridge, OsToolBridge};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
@@ -31,7 +32,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from);
 
     let policy = Arc::new(PolicyEngine::new(signing_secret, audit_log_path));
-    let tools = Arc::new(LinuxSystemToolBridge::new());
+    let use_mock_bridge = std::env::var("AIOS_TOOL_BRIDGE")
+        .map(|v| v.eq_ignore_ascii_case("mock"))
+        .unwrap_or(false);
+    let tools: Arc<dyn OsToolBridge> = if use_mock_bridge {
+        info!("using MockOsToolBridge (AIOS_TOOL_BRIDGE=mock)");
+        Arc::new(MockOsToolBridge::new())
+    } else {
+        info!("using ZbusSystemToolBridge with LinuxSystemToolBridge fallback");
+        Arc::new(ZbusSystemToolBridge::new())
+    };
     let mut daemon = AgentDaemon::new(policy, tools, memory_socket)
         .with_surface_controller(NiriSurfaceController::from_env());
 

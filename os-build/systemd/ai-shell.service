@@ -9,7 +9,7 @@ PartOf=graphical-session.target
 Type=simple
 Environment=AIOS_WS_URL=ws://127.0.0.1:7420/rpc
 Environment=WAYLAND_DISPLAY=wayland-1
-ExecStart=/opt/aios/bin/ai-shell --layer-shell
+ExecStart=/opt/aios/bin/aios-shell-host --dist-dir /opt/aios/shell --layer overlay
 Restart=on-failure
 RestartSec=2
 

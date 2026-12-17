@@ -477,13 +477,13 @@ export const App: React.FC = () => {
     setUxState(embeddedSurface ? 'embedded_split' : cards.length > 0 ? 'card_canvas' : 'ambient');
   }, [cards.length, embeddedSurface, pendingApproval]);
 
-  const wakeWordPaused = !wakeWordEnabled || batteryPercent < 20;
-  const wakeWordLabel =
-    batteryPercent < 20
-      ? 'Wake-Word PAUSED <20%'
-      : wakeWordEnabled
-        ? 'Wake-Word ON'
-        : 'Wake-Word PAUSED <20%';
+  const isPowerSave = batteryPercent < 20;
+  const wakeWordPaused = !wakeWordEnabled || isPowerSave;
+  const wakeWordLabel = isPowerSave
+    ? 'Wake-Word PAUSED <20%'
+    : wakeWordEnabled
+      ? 'Wake-Word ON'
+      : 'Wake-Word PAUSED <20%';
   const paletteMemoryQuery = extractMemorySearchQuery(paletteQuery);
 
   const filteredScenarios = DEMO_SCENARIOS.filter((s) => {
@@ -496,7 +496,10 @@ export const App: React.FC = () => {
   });
 
   return (
-    <main className={`ai-shell-root state-${uxState} mode-${surfaceMode}`}>
+    <main
+      className={`ai-shell-root state-${uxState} mode-${surfaceMode} ${isPowerSave ? 'power-save' : ''}`}
+      data-power-mode={isPowerSave ? 'low' : 'normal'}
+    >
       {/* Ambient neural aura backdrop (purely CSS, zero desktop chrome) */}
       <div className="ambient-aura" aria-hidden="true" />
 

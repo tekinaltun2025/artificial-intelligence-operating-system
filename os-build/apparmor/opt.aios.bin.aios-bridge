@@ -1,0 +1,36 @@
+# AppArmor LSM confinement profile for AI-Native OS Bridge Service (aios-bridge)
+# Target binary: /opt/aios/bin/aios-bridge
+
+abi <abi/3.0>,
+#include <tunables/global>
+
+profile opt.aios.bin.aios-bridge /opt/aios/bin/aios-bridge flags=(attach_disconnected) {
+  #include <abstractions/base>
+  #include <abstractions/nameservice>
+  #include <abstractions/ssl_certs>
+
+  # Sensitive credential and host secret denials
+  deny /**/.ssh/** rwklmx,
+  deny /**/.env rwklmx,
+  deny /**/.env.* rwklmx,
+  deny /etc/shadow rwklmx,
+  deny /etc/gshadow rwklmx,
+
+  # Executable and AIOS runtime assets
+  /opt/aios/bin/aios-bridge mr,
+  /opt/aios/** r,
+
+  # Runtime IPC sockets and temp workspaces
+  owner /run/user/*/aios/ rw,
+  owner /run/user/*/aios/** rw,
+  owner /tmp/aios-* rw,
+  owner /tmp/aios-*/** rw,
+
+  # System libraries
+  /usr/lib/** mr,
+  /lib/** mr,
+
+  network unix stream,
+  network inet stream,
+  network inet6 stream,
+}

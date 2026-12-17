@@ -1,7 +1,9 @@
 //! Local hybrid semantic memory daemon library.
 
+pub mod embeddings;
 pub mod sqlite_store;
 pub mod watcher;
+pub use embeddings::{Embedder, LocalTrigramEmbedder, OpenAiCompatEmbedder};
 pub use sqlite_store::SqliteFtsMemoryStore;
 
 use std::collections::{HashMap, HashSet};
@@ -434,7 +436,7 @@ impl MemoryDaemon {
     }
 
     /// Recursively walks `root`, skipping hidden/system directories and secret paths,
-    /// indexing `.md`, `.txt`, `.json`, `.rs`, `.toml` files <= 512 KB.
+    /// indexing `.md`, `.txt`, `.json`, `.rs`, `.toml` (<= 512 KB) and `.pdf` (<= 10 MB via `pdftotext`).
     pub async fn index_directory(&self, root: &Path) -> Result<usize, String> {
         let root_buf = root.to_path_buf();
         let docs = tokio::task::spawn_blocking(move || collect_directory_documents(&root_buf))
@@ -575,8 +577,41 @@ impl MemoryDaemon {
 }
 
 const MAX_INDEXED_FILE_BYTES: u64 = 512 * 1024;
-const INDEXABLE_EXTENSIONS: &[&str] = &["md", "txt", "json", "rs", "toml"];
+const MAX_INDEXED_PDF_BYTES: u64 = 10 * 1024 * 1024;
+const INDEXABLE_EXTENSIONS: &[&str] = &["md", "txt", "json", "rs", "toml", "pdf"];
 const SKIPPED_DIR_NAMES: &[&str] = &[".git", "target", "node_modules", ".ssh"];
+
+/// Extracts UTF-8 text from a `.pdf` file using `pdftotext -enc UTF-8 <path> -`.
+pub fn extract_pdf_text(path: &Path) -> Result<String, String> {
+    let output = std::process::Command::new("pdftotext")
+        .arg("-enc")
+        .arg("UTF-8")
+        .arg(path)
+        .arg("-")
+        .output()
+        .map_err(|err| format!("failed to execute pdftotext for '{}': {err}", path.display()))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "pdftotext failed for '{}' (status {}): {}",
+            path.display(),
+            output.status,
+            stderr.trim()
+        ));
+    }
+
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(format!(
+            "pdftotext produced empty text for '{}'",
+            path.display()
+        ));
+    }
+
+    Ok(trimmed.to_string())
+}
 
 pub(crate) fn should_skip_dir_name(name: &str) -> bool {
     name.starts_with('.') || SKIPPED_DIR_NAMES.contains(&name)
@@ -668,11 +703,26 @@ pub(crate) fn read_indexable_file(path: &Path) -> Option<MemoryDocument> {
         return None;
     }
 
-    if meta.len() > MAX_INDEXED_FILE_BYTES {
+    let max_bytes = if ext == "pdf" {
+        MAX_INDEXED_PDF_BYTES
+    } else {
+        MAX_INDEXED_FILE_BYTES
+    };
+    if meta.len() > max_bytes {
         return None;
     }
 
-    let content = std::fs::read_to_string(&norm).ok()?;
+    let content = if ext == "pdf" {
+        match extract_pdf_text(&norm) {
+            Ok(text) => text,
+            Err(err) => {
+                warn!(path = %norm.display(), error = %err, "failed to extract PDF text");
+                return None;
+            }
+        }
+    } else {
+        std::fs::read_to_string(&norm).ok()?
+    };
     let updated_at = meta
         .modified()
         .ok()
@@ -1000,5 +1050,19 @@ mod tests {
             .await;
         assert_eq!(hits_after.len(), 1);
         assert_eq!(hits_after[0].id, "doc_b");
+    }
+
+    #[test]
+    fn extract_pdf_text_returns_clear_error_for_invalid_pdf() {
+        let dir = tempdir().unwrap();
+        let bad_pdf = dir.path().join("broken.pdf");
+        std::fs::write(&bad_pdf, b"not a valid pdf file").unwrap();
+
+        let err = extract_pdf_text(&bad_pdf).unwrap_err();
+        assert!(
+            err.contains("pdftotext"),
+            "expected clear pdftotext error message, got: {err}"
+        );
+        assert!(read_indexable_file(&bad_pdf).is_none());
     }
 }

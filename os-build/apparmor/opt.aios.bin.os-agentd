@@ -1,0 +1,39 @@
+# AppArmor LSM confinement profile for AI-Native OS Core Agent Daemon (os-agentd)
+# Target binary: /opt/aios/bin/os-agentd
+
+abi <abi/3.0>,
+#include <tunables/global>
+
+profile opt.aios.bin.os-agentd /opt/aios/bin/os-agentd flags=(attach_disconnected) {
+  #include <abstractions/base>
+  #include <abstractions/dbus-session-strict>
+  #include <abstractions/nameservice>
+  #include <abstractions/ssl_certs>
+
+  # Sensitive credential and host secret denials
+  deny /**/.ssh/** rwklmx,
+  deny /**/.env rwklmx,
+  deny /**/.env.* rwklmx,
+  deny /etc/shadow rwklmx,
+  deny /etc/gshadow rwklmx,
+
+  # Executable and AIOS runtime assets
+  /opt/aios/bin/os-agentd mr,
+  /opt/aios/** r,
+  /opt/aios/bin/surface-ctl.sh rix,
+
+  # Runtime IPC sockets and temp workspaces
+  owner /run/user/*/aios/ rw,
+  owner /run/user/*/aios/** rw,
+  owner /tmp/aios-* rw,
+  owner /tmp/aios-*/** rw,
+
+  # System libraries
+  /usr/lib/** mr,
+  /lib/** mr,
+
+  # Loopback WebSocket RPC (127.0.0.1:7420) and local/upstream agent IPC
+  network unix stream,
+  network inet stream,
+  network inet6 stream,
+}

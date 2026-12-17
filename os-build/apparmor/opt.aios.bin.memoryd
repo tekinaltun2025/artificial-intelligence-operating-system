@@ -1,0 +1,35 @@
+# AppArmor LSM confinement profile for AI-Native OS Semantic Memory Daemon (memoryd)
+# Target binary: /opt/aios/bin/memoryd
+
+abi <abi/3.0>,
+#include <tunables/global>
+
+profile opt.aios.bin.memoryd /opt/aios/bin/memoryd flags=(attach_disconnected) {
+  #include <abstractions/base>
+
+  # Sensitive credential and host secret denials
+  deny /**/.ssh/** rwklmx,
+  deny /**/.env rwklmx,
+  deny /**/.env.* rwklmx,
+  deny /etc/shadow rwklmx,
+  deny /etc/gshadow rwklmx,
+
+  # Executable and AIOS runtime assets
+  /opt/aios/bin/memoryd mr,
+  /opt/aios/** r,
+
+  # Runtime sockets, temporary files, and semantic SQLite store
+  owner /run/user/*/aios/ rw,
+  owner /run/user/*/aios/** rw,
+  owner /tmp/aios-* rw,
+  owner /tmp/aios-*/** rw,
+  owner @{HOME}/.local/share/aios/ rw,
+  owner @{HOME}/.local/share/aios/** rwk,
+
+  # System libraries
+  /usr/lib/** mr,
+  /lib/** mr,
+
+  # Explicitly no external network access required for local SQLite indexing
+  network unix stream,
+}

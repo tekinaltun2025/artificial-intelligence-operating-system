@@ -1,0 +1,44 @@
+# AppArmor LSM confinement profile for AI-Native OS Voice Daemon (voiced)
+# Target binary: /opt/aios/bin/voiced
+
+abi <abi/3.0>,
+#include <tunables/global>
+
+profile opt.aios.bin.voiced /opt/aios/bin/voiced flags=(attach_disconnected) {
+  #include <abstractions/base>
+  #include <abstractions/audio>
+  #include <abstractions/nameservice>
+
+  # Sensitive credential and host secret denials
+  deny /**/.ssh/** rwklmx,
+  deny /**/.env rwklmx,
+  deny /**/.env.* rwklmx,
+  deny /etc/shadow rwklmx,
+  deny /etc/gshadow rwklmx,
+
+  # Executable and AIOS runtime assets
+  /opt/aios/bin/voiced mr,
+  /opt/aios/** r,
+
+  # Runtime sockets and temporary workspace
+  owner /run/user/*/aios/ rw,
+  owner /run/user/*/aios/** rw,
+  owner /run/user/*/pipewire-* rw,
+  owner /run/user/*/pulse/** rw,
+  owner /tmp/aios-* rw,
+  owner /tmp/aios-*/** rw,
+
+  # Read-only speech models (Whisper / Piper)
+  /var/lib/aios/models/ r,
+  /var/lib/aios/models/** r,
+
+  # System libraries and audio device nodes
+  /usr/lib/** mr,
+  /lib/** mr,
+  /etc/pipewire/** r,
+  /usr/share/pipewire/** r,
+  /dev/snd/** rw,
+
+  network unix stream,
+  network unix dgram,
+}
