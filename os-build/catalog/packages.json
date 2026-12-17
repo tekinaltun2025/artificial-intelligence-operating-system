@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "ai-agents",
+      "name": "AI Kodlama Ajanları"
+    },
+    {
+      "id": "local-llm",
+      "name": "Yerel LLM & Fine-Tuning"
+    },
+    {
+      "id": "dev-tools",
+      "name": "Geliştirme & Otomasyon"
+    },
+    {
+      "id": "system-net",
+      "name": "Sistem & Uzak Erişim"
+    }
+  ],
+  "packages": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "category": "ai-agents",
+      "description": "Anthropic terminal-native agentic coding assistant CLI.",
+      "method": "npm_global",
+      "source": "@anthropic-ai/claude-code",
+      "default_selected": false
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity (agy)",
+      "category": "ai-agents",
+      "description": "Google Antigravity agentic coding CLI and IDE environment.",
+      "method": "custom_url",
+      "source": "https://antigravity.google/install.sh",
+      "default_selected": false
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "category": "ai-agents",
+      "description": "Open-source terminal AI coding agent supporting multiple LLM providers.",
+      "method": "curl_script",
+      "source": "https://opencode.ai/install",
+      "default_selected": false
+    },
+    {
+      "id": "codex",
+      "name": "OpenAI Codex",
+      "category": "ai-agents",
+      "description": "OpenAI lightweight coding agent CLI for local repositories.",
+      "method": "npm_global",
+      "source": "@openai/codex",
+      "default_selected": false
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes",
+      "category": "ai-agents",
+      "description": "Nous Research Hermes autonomous agent framework.",
+      "method": "custom_url",
+      "source": "https://github.com/NousResearch/hermes-agent",
+      "default_selected": false
+    },
+    {
+      "id": "openclaw",
+      "name": "OpenClaw",
+      "category": "ai-agents",
+      "description": "Autonomous local-first AI agent and automation gateway.",
+      "method": "npm_global",
+      "source": "openclaw",
+      "default_selected": false
+    },
+    {
+      "id": "herdr",
+      "name": "Herdr",
+      "category": "ai-agents",
+      "description": "Herdr multi-agent orchestration tool (configured via catalog-overrides.json).",
+      "method": "custom_url",
+      "source": "override://herdr",
+      "default_selected": false
+    },
+    {
+      "id": "claude-core-free",
+      "name": "Claude Core Free",
+      "category": "ai-agents",
+      "description": "Claude Core Free runtime (configured via catalog-overrides.json).",
+      "method": "custom_url",
+      "source": "override://claude-core-free",
+      "default_selected": false
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "category": "local-llm",
+      "description": "Local LLM inference runtime and model manager.",
+      "method": "curl_script",
+      "source": "https://ollama.com/install.sh",
+      "default_selected": false
+    },
+    {
+      "id": "lm-studio",
+      "name": "LM Studio",
+      "category": "local-llm",
+      "description": "Desktop application for discovering, downloading, and running local LLMs.",
+      "method": "appimage",
+      "source": "https://lmstudio.ai/download/latest/linux/x64",
+      "default_selected": false
+    },
+    {
+      "id": "openwebui",
+      "name": "Open WebUI",
+      "category": "local-llm",
+      "description": "Self-hosted web interface for local and OpenAI-compatible LLMs via Docker.",
+      "method": "docker_image",
+      "source": "ghcr.io/open-webui/open-webui:main",
+      "default_selected": false
+    },
+    {
+      "id": "unsloth",
+      "name": "Unsloth",
+      "category": "local-llm",
+      "description": "Fast, memory-efficient LLM fine-tuning library installed in a dedicated Python venv.",
+      "method": "pip_venv",
+      "source": "unsloth",
+      "default_selected": false
+    },
+    {
+      "id": "bionci",
+      "name": "Bionci",
+      "category": "local-llm",
+      "description": "Bionci local AI runtime (configured via catalog-overrides.json).",
+      "method": "custom_url",
+      "source": "override://bionci",
+      "default_selected": false
+    },
+    {
+      "id": "tekno-router",
+      "name": "Tekno Router",
+      "category": "local-llm",
+      "description": "Tekno Router LLM inference router (configured via catalog-overrides.json).",
+      "method": "custom_url",
+      "source": "override://tekno-router",
+      "default_selected": false
+    },
+    {
+      "id": "vscode",
+      "name": "VS Code",
+      "category": "dev-tools",
+      "description": "Visual Studio Code editor for Linux (stable .deb package).",
+      "method": "deb_url",
+      "source": "https://code.visualstudio.com/sha/download?build=stable&os=linux-deb-x64",
+      "default_selected": false
+    },
+    {
+      "id": "chrome",
+      "name": "Google Chrome (Son Sürüm)",
+      "category": "dev-tools",
+      "description": "Google Chrome stable web browser (.deb package).",
+      "method": "deb_url",
+      "source": "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb",
+      "default_selected": false
+    },
+    {
+      "id": "magnitude",
+      "name": "Magnitude",
+      "category": "dev-tools",
+      "description": "AI-powered browser and UI end-to-end test automation framework.",
+      "method": "npm_global",
+      "source": "magnitude-test",
+      "default_selected": false
+    },
+    {
+      "id": "hex",
+      "name": "Hex",
+      "category": "dev-tools",
+      "description": "Hex developer tool (configured via catalog-overrides.json).",
+      "method": "custom_url",
+      "source": "override://hex",
+      "default_selected": false
+    },
+    {
+      "id": "kickside",
+      "name": "Kickside",
+      "category": "dev-tools",
+      "description": "Kickside developer tool (configured via catalog-overrides.json).",
+      "method": "custom_url",
+      "source": "override://kickside",
+      "default_selected": false
+    },
+    {
+      "id": "remmina",
+      "name": "Remmina",
+      "category": "system-net",
+      "description": "Remote desktop client supporting RDP, VNC, SPICE, and SSH.",
+      "method": "apt",
+      "source": "remmina",
+      "default_selected": false
+    },
+    {
+      "id": "gparted",
+      "name": "GParted",
+      "category": "system-net",
+      "description": "Graphical partition editor for managing disk partitions.",
+      "method": "apt",
+      "source": "gparted",
+      "default_selected": false
+    },
+    {
+      "id": "tailscale",
+      "name": "Tailscale",
+      "category": "system-net",
+      "description": "Zero-config WireGuard mesh VPN for secure remote access.",
+      "method": "curl_script",
+      "source": "https://tailscale.com/install.sh",
+      "default_selected": false
+    }
+  ]
+}

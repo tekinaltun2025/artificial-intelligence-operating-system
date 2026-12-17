@@ -8,6 +8,13 @@ if ! id -u aios >/dev/null 2>&1; then
   useradd -m -s /bin/bash -G audio,video,render,plugdev -p "$PW_HASH" aios || useradd -m -s /bin/bash -p "$PW_HASH" aios
 fi
 
+# Add aios user to sudo and docker groups when those groups exist.
+for grp in sudo docker; do
+  if getent group "$grp" >/dev/null 2>&1; then
+    usermod -aG "$grp" aios 2>/dev/null || true
+  fi
+done
+
 # Enable systemd user lingering so AIOS user daemons start cleanly at boot.
 mkdir -p /var/lib/systemd/linger /var/lib/aios/models /etc/systemd/user/default.target.wants
 touch /var/lib/systemd/linger/aios
@@ -35,6 +42,9 @@ fi
 systemctl enable NetworkManager.service 2>/dev/null || true
 systemctl enable apparmor.service 2>/dev/null || true
 systemctl enable greetd.service 2>/dev/null || true
+for svc in ssh.service docker.service; do
+  systemctl enable "$svc" 2>/dev/null || true
+done
 
 # Remove legacy Ubuntu MOTD scripts and write clean Aether AI OS banner.
 rm -rf /etc/update-motd.d/* 2>/dev/null || true

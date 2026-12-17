@@ -1,6 +1,7 @@
 //! Core OS Agent daemon library: deterministic intent routing, policy enforcement,
 //! system tool bridge, and JSON-RPC 2.0 UDS server.
 
+pub mod catalog;
 pub mod dbus_bridge;
 pub mod llm;
 pub mod mcp;
@@ -1769,6 +1770,37 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
                 Err(e) => JsonRpcResponse::err(req.id, -32603, e.to_string(), None),
             }
         }
+        "agent.get_catalog" => {
+            let packages = catalog::load_catalog();
+            match serde_json::to_value(packages) {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, e.to_string(), None),
+            }
+        }
+        "agent.install_catalog" => {
+            match serde_json::from_value::<catalog::CatalogInstallRequest>(req.params) {
+                Ok(install_req) => {
+                    let policy = Arc::clone(&daemon.policy);
+                    match tokio::task::spawn_blocking(move || {
+                        catalog::install_packages(&policy, &install_req)
+                    })
+                    .await
+                    {
+                        Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                        Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                        Err(e) => JsonRpcResponse::err(
+                            req.id,
+                            -32603,
+                            format!("Catalog install task failed: {e}"),
+                            None,
+                        ),
+                    }
+                }
+                Err(e) => {
+                    JsonRpcResponse::err(req.id, -32602, format!("Invalid params: {e}"), None)
+                }
+            }
+        }
         other => JsonRpcResponse::err(req.id, -32601, format!("Method not found: {other}"), None),
     }
 }
@@ -2825,5 +2857,78 @@ mod tests {
             install_en.cards[0].actions[0].target.as_deref(),
             Some("org.gimp.GIMP")
         );
+    }
+
+    #[tokio::test]
+    async fn uds_rpc_get_catalog_and_install_catalog_dry_run() {
+        let dir = tempdir().unwrap();
+        let sock = dir.path().join("agent-catalog.sock");
+        let cfg_path = dir.path().join("aios-config.json");
+
+        let policy = Arc::new(PolicyEngine::new("catalog-rpc-secret", None));
+        let tools = Arc::new(MockOsToolBridge::new());
+        let daemon = Arc::new(
+            AgentDaemon::new(Arc::clone(&policy), tools, None).with_config_path(cfg_path),
+        );
+        let handle = Arc::clone(&daemon).serve_uds(sock.clone()).await.unwrap();
+
+        // 1. agent.get_catalog returns the 22 default packages.
+        let get_resp = uds_rpc_call(&sock, &JsonRpcRequest::new("agent.get_catalog", json!({})))
+            .await
+            .unwrap();
+        assert!(get_resp.error.is_none());
+        let catalog: Vec<catalog::CatalogPackage> =
+            serde_json::from_value(get_resp.result.unwrap()).unwrap();
+        assert_eq!(catalog.len(), 22);
+        assert!(catalog.iter().any(|p| p.id == "claude-code"));
+        assert!(catalog.iter().any(|p| p.id == "tailscale"));
+
+        // 2. agent.install_catalog with invalid package id returns -32602.
+        let bad_resp = uds_rpc_call(
+            &sock,
+            &JsonRpcRequest::new(
+                "agent.install_catalog",
+                json!({
+                    "packages": ["ollama;id"],
+                    "dry_run": true
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bad_resp.error.unwrap().code, -32602);
+
+        // 3. agent.install_catalog with valid packages in dry_run mode succeeds and records audits.
+        let install_resp = uds_rpc_call(
+            &sock,
+            &JsonRpcRequest::new(
+                "agent.install_catalog",
+                json!({
+                    "packages": ["claude-code", "ollama"],
+                    "dry_run": true
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(install_resp.error.is_none());
+        let install_val = install_resp.result.unwrap();
+        assert_eq!(install_val["ok"], true);
+        assert_eq!(install_val["dry_run"], true);
+        let results = install_val["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["id"], "claude-code");
+        assert_eq!(results[0]["status"], "simulated");
+        assert_eq!(results[1]["id"], "ollama");
+        assert_eq!(results[1]["status"], "simulated");
+
+        let audits = policy.audit_entries();
+        assert_eq!(audits.len(), 2);
+        assert_eq!(audits[0].action, "app.install_flatpak");
+        assert_eq!(audits[0].target, "claude-code");
+        assert_eq!(audits[1].action, "app.install_flatpak");
+        assert_eq!(audits[1].target, "ollama");
+
+        handle.abort();
     }
 }

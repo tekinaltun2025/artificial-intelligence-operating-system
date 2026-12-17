@@ -114,6 +114,39 @@ export interface VoiceModelStatus {
   piper_voice?: string;
 }
 
+export type CatalogCategory =
+  | 'AI Kodlama Ajanları'
+  | 'Yerel LLM & Fine-Tuning'
+  | 'Geliştirme & Otomasyon'
+  | 'Sistem & Uzak Erişim'
+  | (string & {});
+
+export interface CatalogPackage {
+  id: string;
+  name: string;
+  category: CatalogCategory;
+  description: string;
+  method: string;
+  source: string;
+  default_selected: boolean;
+}
+
+export interface CatalogInstallItemResult {
+  id: string;
+  name?: string;
+  status: 'installed' | 'simulated' | 'skipped' | 'failed' | string;
+  message?: string;
+}
+
+export interface CatalogInstallResult {
+  ok: boolean;
+  dry_run: boolean;
+  installed: string[];
+  failed: string[];
+  results: CatalogInstallItemResult[];
+  summary?: string;
+}
+
 export type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking';
 
 export type ShellUxState =
@@ -137,6 +170,8 @@ export type IpcRequestMethod =
   | 'agent.get_config'
   | 'agent.set_config'
   | 'agent.get_telemetry'
+  | 'agent.get_catalog'
+  | 'agent.install_catalog'
   | 'memory.index'
   | 'memory.search'
   | 'surface.command';

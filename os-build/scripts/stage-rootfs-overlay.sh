@@ -87,6 +87,8 @@ LABWC_AUTOSTART="${REPO_ROOT}/compositor/labwc/autostart"
 SURFACE_CTL="${REPO_ROOT}/compositor/scripts/surface-ctl.sh"
 SESSION_BIN="${OS_BUILD_DIR}/scripts/aios-session.sh"
 RUN_LLAMA_BIN="${OS_BUILD_DIR}/scripts/run-llama-server.sh"
+PKG_CATALOG="${OS_BUILD_DIR}/catalog/packages.json"
+PKG_INSTALLER="${OS_BUILD_DIR}/scripts/aether-pkg-installer.sh"
 PIPEWIRE_AEC="${OS_BUILD_DIR}/pipewire/99-aios-aec.conf"
 GREETD_CFG="${OS_BUILD_DIR}/greetd/config.toml"
 OS_RELEASE="${OS_BUILD_DIR}/branding/os-release"
@@ -110,6 +112,8 @@ REQUIRED_FILES=(
   "$SURFACE_CTL"
   "$SESSION_BIN"
   "$RUN_LLAMA_BIN"
+  "$PKG_CATALOG"
+  "$PKG_INSTALLER"
   "$PIPEWIRE_AEC"
   "$GREETD_CFG"
   "$OS_RELEASE"
@@ -169,6 +173,8 @@ install -m 0755 "$LABWC_AUTOSTART" "${STAGE_ROOT}/etc/aios/labwc/autostart"
 install -m 0755 "$SURFACE_CTL" "${STAGE_ROOT}/opt/aios/bin/surface-ctl.sh"
 install -m 0755 "$SESSION_BIN" "${STAGE_ROOT}/opt/aios/bin/aios-session"
 install -m 0755 "$RUN_LLAMA_BIN" "${STAGE_ROOT}/opt/aios/bin/run-llama-server.sh"
+install -m 0755 "$PKG_INSTALLER" "${STAGE_ROOT}/opt/aios/bin/aether-pkg-installer.sh"
+install -m 0644 "$PKG_CATALOG" "${STAGE_ROOT}/etc/aios/packages.json"
 
 # 4. PipeWire WebRTC AEC configuration
 install -m 0644 "$PIPEWIRE_AEC" "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d/99-aios-aec.conf"
@@ -222,6 +228,11 @@ printf "%-46s %-8s %-10s %s\n" \
   "$(format_size "${STAGE_ROOT}/opt/aios/bin/run-llama-server.sh")" \
   "os-build/scripts/run-llama-server.sh"
 
+printf "%-46s %-8s %-10s %s\n" \
+  "/opt/aios/bin/aether-pkg-installer.sh" "0755" \
+  "$(format_size "${STAGE_ROOT}/opt/aios/bin/aether-pkg-installer.sh")" \
+  "os-build/scripts/aether-pkg-installer.sh"
+
 shell_count="$(find "${STAGE_ROOT}/opt/aios/shell" -type f | wc -l | tr -d ' ')"
 printf "%-46s %-8s %-10s %s\n" \
   "/opt/aios/shell/ (${shell_count} files)" "dir" \
@@ -229,6 +240,7 @@ printf "%-46s %-8s %-10s %s\n" \
   "shell/ai-shell/dist/"
 
 CONFIG_MANIFEST=(
+  "/etc/aios/packages.json|os-build/catalog/packages.json"
   "/etc/aios/niri/config.kdl|compositor/niri/config.kdl"
   "/etc/aios/labwc/rc.xml|compositor/labwc/rc.xml"
   "/etc/aios/labwc/autostart|compositor/labwc/autostart"

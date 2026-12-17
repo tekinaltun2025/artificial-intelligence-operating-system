@@ -4,6 +4,9 @@ import type {
   AgentTurnRequest,
   ApprovalToken,
   CardAction,
+  CatalogInstallItemResult,
+  CatalogInstallResult,
+  CatalogPackage,
   IpcNotificationMethod,
   IpcRequestMethod,
   JsonRpcNotification,
@@ -50,6 +53,214 @@ export const DEFAULT_MCP_TOOLS: McpToolDef[] = [
     name: 'notes.quick_capture',
     description: 'Append a timestamped markdown note to quick-notes.md',
     risk_tier: 0,
+  },
+];
+
+export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
+  // 1. AI Kodlama Ajanları (8)
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    category: 'AI Kodlama Ajanları',
+    description: 'Anthropic terminal tabanlı otonom kodlama ajanı CLI aracı.',
+    method: 'npm',
+    source: '@anthropic-ai/claude-code',
+    default_selected: true,
+  },
+  {
+    id: 'antigravity-agy',
+    name: 'Antigravity (agy)',
+    category: 'AI Kodlama Ajanları',
+    description: 'Google Antigravity ajan orkestrasyon CLI ve çalışma ortamı.',
+    method: 'apt',
+    source: 'antigravity-agy',
+    default_selected: true,
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    category: 'AI Kodlama Ajanları',
+    description: 'Çoklu model destekli açık kaynak terminal kodlama ajanı.',
+    method: 'npm',
+    source: 'opencode-ai',
+    default_selected: true,
+  },
+  {
+    id: 'openai-codex',
+    name: 'OpenAI Codex',
+    category: 'AI Kodlama Ajanları',
+    description: 'OpenAI Codex CLI yerel kod üretimi ve düzenleme ajanı.',
+    method: 'npm',
+    source: '@openai/codex',
+    default_selected: false,
+  },
+  {
+    id: 'hermes',
+    name: 'Hermes',
+    category: 'AI Kodlama Ajanları',
+    description: 'NousResearch Hermes otonom ajan ve araç yürütme paketi.',
+    method: 'pip',
+    source: 'hermes-agent',
+    default_selected: false,
+  },
+  {
+    id: 'openclaw',
+    name: 'OpenClaw',
+    category: 'AI Kodlama Ajanları',
+    description: 'Sürekli çalışan kişisel asistan ve ajan geçidi.',
+    method: 'npm',
+    source: 'openclaw',
+    default_selected: false,
+  },
+  {
+    id: 'herdr',
+    name: 'Herdr',
+    category: 'AI Kodlama Ajanları',
+    description: 'Çoklu ajan ve paralel görev gözetim orkestratörü.',
+    method: 'cargo',
+    source: 'herdr-cli',
+    default_selected: false,
+  },
+  {
+    id: 'claude-core-free',
+    name: 'Claude Core Free',
+    category: 'AI Kodlama Ajanları',
+    description: 'Açık uçlu uyumlu uç nokta köprüsü ve ücretsiz çekirdek CLI.',
+    method: 'script',
+    source: 'claude-core-free',
+    default_selected: false,
+  },
+
+  // 2. Yerel LLM & Fine-Tuning (6)
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    category: 'Yerel LLM & Fine-Tuning',
+    description: 'Yerel GGUF/LLM modellerini tek komutla çalıştıran servis.',
+    method: 'curl',
+    source: 'https://ollama.com/install.sh',
+    default_selected: true,
+  },
+  {
+    id: 'lm-studio',
+    name: 'LM Studio',
+    category: 'Yerel LLM & Fine-Tuning',
+    description: 'Yerel LLM indirme, nicemleme ve API sunucusu masaüstü paketi.',
+    method: 'appimage',
+    source: 'lmstudio.ai/LM_Studio.AppImage',
+    default_selected: false,
+  },
+  {
+    id: 'open-webui',
+    name: 'Open WebUI',
+    category: 'Yerel LLM & Fine-Tuning',
+    description: 'Ollama ve OpenAI uyumlu modeller için yerel web arayüzü.',
+    method: 'pip',
+    source: 'open-webui',
+    default_selected: true,
+  },
+  {
+    id: 'unsloth',
+    name: 'Unsloth',
+    category: 'Yerel LLM & Fine-Tuning',
+    description: 'Düşük VRAM tüketimli hızlı LoRA/QLoRA model ince ayarı.',
+    method: 'pip',
+    source: 'unsloth',
+    default_selected: false,
+  },
+  {
+    id: 'bionci',
+    name: 'Bionci',
+    category: 'Yerel LLM & Fine-Tuning',
+    description: 'Yerel model değerlendirme, veri kümesi hazırlama ve ayar aracı.',
+    method: 'pip',
+    source: 'bionci',
+    default_selected: false,
+  },
+  {
+    id: 'tekno-router',
+    name: 'Tekno Router',
+    category: 'Yerel LLM & Fine-Tuning',
+    description: 'Yerel ve bulut LLM uç noktaları arasında akıllı istek yönlendirici.',
+    method: 'npm',
+    source: 'tekno-router',
+    default_selected: false,
+  },
+
+  // 3. Geliştirme & Otomasyon (5)
+  {
+    id: 'vscode',
+    name: 'VS Code',
+    category: 'Geliştirme & Otomasyon',
+    description: 'Visual Studio Code geliştirme ortamı (Microsoft APT deposu).',
+    method: 'apt',
+    source: 'code',
+    default_selected: true,
+  },
+  {
+    id: 'google-chrome',
+    name: 'Google Chrome (Son Sürüm)',
+    category: 'Geliştirme & Otomasyon',
+    description: 'Google Chrome kararlı son sürüm web tarayıcı ve DevTools.',
+    method: 'apt',
+    source: 'google-chrome-stable',
+    default_selected: true,
+  },
+  {
+    id: 'magnitude',
+    name: 'Magnitude',
+    category: 'Geliştirme & Otomasyon',
+    description: 'Görsel AI destekli uçtan uca tarayıcı test ve otomasyon çerçevesi.',
+    method: 'npm',
+    source: 'magnitude-test',
+    default_selected: false,
+  },
+  {
+    id: 'hex',
+    name: 'Hex',
+    category: 'Geliştirme & Otomasyon',
+    description: 'Hızlı ikili dosya inceleme, hex düzenleyici ve geliştirici aracı.',
+    method: 'cargo',
+    source: 'hex',
+    default_selected: false,
+  },
+  {
+    id: 'kickside',
+    name: 'Kickside',
+    category: 'Geliştirme & Otomasyon',
+    description: 'Proje iskeleti ve otomasyon iş akışı yardımcı CLI paketi.',
+    method: 'npm',
+    source: 'kickside',
+    default_selected: false,
+  },
+
+  // 4. Sistem & Uzak Erişim (3)
+  {
+    id: 'remmina',
+    name: 'Remmina',
+    category: 'Sistem & Uzak Erişim',
+    description: 'RDP, VNC, SPICE ve SSH destekli uzak masaüstü istemcisi.',
+    method: 'apt',
+    source: 'remmina',
+    default_selected: false,
+  },
+  {
+    id: 'gparted',
+    name: 'GParted',
+    category: 'Sistem & Uzak Erişim',
+    description: 'Grafiksel disk bölümleme ve dosya sistemi yönetim aracı.',
+    method: 'apt',
+    source: 'gparted',
+    default_selected: false,
+  },
+  {
+    id: 'tailscale',
+    name: 'Tailscale',
+    category: 'Sistem & Uzak Erişim',
+    description: 'WireGuard tabanlı sıfır yapılandırmalı mesh VPN ağı.',
+    method: 'apt',
+    source: 'tailscale',
+    default_selected: true,
   },
 ];
 
@@ -279,6 +490,27 @@ export class AiosIpcClient {
     return this.call<SystemTelemetry>('agent.get_telemetry', {});
   }
 
+  async getCatalog(): Promise<CatalogPackage[]> {
+    const result = await this.call<CatalogPackage[] | { packages?: CatalogPackage[] }>(
+      'agent.get_catalog',
+      {},
+    );
+    if (Array.isArray(result)) {
+      return result;
+    }
+    if (result && Array.isArray(result.packages) && result.packages.length > 0) {
+      return result.packages;
+    }
+    return DEFAULT_PACKAGE_CATALOG.map((pkg) => ({ ...pkg }));
+  }
+
+  async installCatalog(packages: string[], dryRun = false): Promise<CatalogInstallResult> {
+    return this.call<CatalogInstallResult>('agent.install_catalog', {
+      packages,
+      dry_run: dryRun,
+    });
+  }
+
   async getVoiceModels(): Promise<VoiceModelStatus> {
     return this.call<VoiceModelStatus>('voice.get_models', {});
   }
@@ -436,6 +668,15 @@ export class AiosIpcClient {
           piper_voice: 'tr_TR-dfki-medium',
         } satisfies VoiceModelStatus;
 
+      case 'agent.get_catalog':
+        return DEFAULT_PACKAGE_CATALOG.map((pkg) => ({ ...pkg }));
+
+      case 'agent.install_catalog':
+        return this.buildDemoCatalogInstall(
+          Array.isArray(params.packages) ? params.packages.map((id) => String(id)) : [],
+          Boolean(params.dry_run),
+        );
+
       case 'surface.command':
         return { ok: true, applied: params };
 
@@ -489,6 +730,53 @@ export class AiosIpcClient {
       default:
         return { ok: true };
     }
+  }
+
+  private buildDemoCatalogInstall(packages: string[], dryRun: boolean): CatalogInstallResult {
+    const uniqueIds = Array.from(new Set(packages.filter((id) => id.trim().length > 0)));
+    const catalogById = new Map(DEFAULT_PACKAGE_CATALOG.map((pkg) => [pkg.id, pkg]));
+
+    const results: CatalogInstallItemResult[] = uniqueIds.map((id) => {
+      const pkg = catalogById.get(id);
+      if (!pkg) {
+        return {
+          id,
+          status: 'failed',
+          message: 'Katalogda eşleşen paket bulunamadı.',
+        };
+      }
+      return {
+        id: pkg.id,
+        name: pkg.name,
+        status: dryRun ? 'simulated' : 'installed',
+        message: dryRun
+          ? `Dry-run doğrulandı (${pkg.method}: ${pkg.source})`
+          : `Demo kurulumu tamamlandı (${pkg.method}: ${pkg.source})`,
+      };
+    });
+
+    const installed = results
+      .filter((item) => item.status === 'installed' || item.status === 'simulated')
+      .map((item) => item.id);
+    const failed = results
+      .filter((item) => item.status === 'failed')
+      .map((item) => item.id);
+
+    const summary =
+      uniqueIds.length === 0
+        ? 'Kurulacak paket seçilmedi.'
+        : dryRun
+          ? `${installed.length} paket için kurulum planı doğrulandı (dry-run).`
+          : `${installed.length} paket başarıyla işlendi${failed.length > 0 ? `, ${failed.length} hata` : ''}.`;
+
+    return {
+      ok: failed.length === 0,
+      dry_run: dryRun,
+      installed,
+      failed,
+      results,
+      summary,
+    };
   }
 
   private buildDemoMemorySearch(query: string, limit: number): MemorySearchResponse {
