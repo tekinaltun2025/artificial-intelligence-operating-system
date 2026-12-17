@@ -1,0 +1,17 @@
+[Unit]
+Description=AI-Native OS Ambient AI Canvas Shell (ai-shell)
+Documentation=https://aios.local/docs/architecture
+After=graphical-session.target os-agentd.service voiced.service pipewire.service
+Wants=os-agentd.service voiced.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=AIOS_WS_URL=ws://127.0.0.1:7420/rpc
+Environment=WAYLAND_DISPLAY=wayland-1
+ExecStart=/opt/aios/bin/ai-shell --layer-shell
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

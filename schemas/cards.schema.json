@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aios.local/schemas/cards.schema.json",
+  "title": "AI-OS Generative UI Cards & Agent Response Contract",
+  "type": "object",
+  "required": ["turn_id", "surface_mode", "spoken_text", "cards"],
+  "properties": {
+    "turn_id": { "type": "string" },
+    "surface_mode": {
+      "type": "string",
+      "enum": ["ambient", "split", "immersive"]
+    },
+    "spoken_text": {
+      "type": "string",
+      "description": "Concise interruptible voice response (<= 2 sentences in voice mode, empty in silent mode)."
+    },
+    "cards": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Card" }
+    },
+    "embedded_surface": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/EmbeddedSurface" }
+      ]
+    }
+  },
+  "$defs": {
+    "RiskTier": {
+      "type": "integer",
+      "enum": [0, 1, 2],
+      "description": "0=Autonomous, 1=Quick Confirm/Undoable, 2=Explicit Approval + Auth"
+    },
+    "CardAction": {
+      "type": "object",
+      "required": ["id", "label", "tier"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "tier": { "$ref": "#/$defs/RiskTier" },
+        "tool": { "type": "string" },
+        "target": { "type": "string" }
+      }
+    },
+    "CardItem": {
+      "type": "object",
+      "required": ["title", "detail"],
+      "properties": {
+        "title": { "type": "string" },
+        "detail": { "type": "string" },
+        "severity": {
+          "type": "string",
+          "enum": ["info", "medium", "high"]
+        }
+      }
+    },
+    "Card": {
+      "type": "object",
+      "required": ["id", "type", "title"],
+      "properties": {
+        "id": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "action_list",
+            "approval",
+            "system_control",
+            "embedded_surface",
+            "media_or_timer"
+          ]
+        },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "body": { "type": "string" },
+        "status": { "type": "string" },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CardItem" }
+        },
+        "actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CardAction" }
+        }
+      }
+    },
+    "EmbeddedSurface": {
+      "type": "object",
+      "required": ["app_id", "layout"],
+      "properties": {
+        "app_id": { "type": "string" },
+        "target": { "type": "string" },
+        "layout": {
+          "type": "string",
+          "enum": ["left_70", "right_70", "fullscreen"]
+        }
+      }
+    }
+  }
+}

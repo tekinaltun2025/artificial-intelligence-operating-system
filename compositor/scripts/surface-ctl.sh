@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# AI-Native OS Compositor Surface Controller
+# Wraps `niri msg` IPC + Flatpak launch + JSON-RPC socket notifications.
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+AIOS_RUN_DIR="${RUNTIME_DIR}/aios"
+AGENT_SOCK="${AIOS_RUN_DIR}/agent.sock"
+VOICED_SOCK="${AIOS_RUN_DIR}/voiced.sock"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  surface-ctl.sh mode <ambient|split|immersive> [left_70|right_70|fullscreen]
+  surface-ctl.sh launch <flatpak-app-id> [target-path] [left_70|right_70|fullscreen]
+  surface-ctl.sh close <app-id>
+  surface-ctl.sh ptt-toggle
+  surface-ctl.sh palette-toggle
+  surface-ctl.sh status
+EOF
+}
+
+require_niri() {
+  if ! command -v niri >/dev/null 2>&1; then
+    echo "error: niri binary not found in PATH" >&2
+    return 1
+  fi
+}
+
+send_uds_rpc() {
+  local sock="$1"
+  local method="$2"
+  local params="$3"
+
+  if [[ ! -S "$sock" ]]; then
+    return 0
+  fi
+
+  local payload
+  payload=$(printf '{"jsonrpc":"2.0","id":"ctl-%s","method":"%s","params":%s}\n' \
+    "$(date +%s%N)" "$method" "$params")
+
+  if command -v socat >/dev/null 2>&1; then
+    printf '%s' "$payload" | socat - UNIX-CONNECT:"$sock" >/dev/null 2>&1 || true
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 - "$sock" "$payload" <<'PY' >/dev/null 2>&1 || true
+import socket, sys
+sock_path, msg = sys.argv[1], sys.argv[2]
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+    s.settimeout(1.0)
+    s.connect(sock_path)
+    s.sendall(msg.encode("utf-8"))
+PY
+  fi
+}
+
+set_mode() {
+  local mode="$1"
+  local layout="${2:-left_70}"
+  require_niri
+
+  case "$mode" in
+    ambient)
+      # Move focus away from embedded windows / minimize traditional surfaces onto background workspace
+      niri msg action focus-workspace 2 >/dev/null 2>&1 || true
+      send_uds_rpc "$AGENT_SOCK" "surface.command" '{"action":"set_mode","mode":"ambient"}'
+      ;;
+    split)
+      niri msg action focus-workspace 1 >/dev/null 2>&1 || true
+      if [[ "$layout" == "right_70" ]]; then
+        niri msg action move-column-right >/dev/null 2>&1 || true
+      else
+        niri msg action move-column-left >/dev/null 2>&1 || true
+      fi
+      niri msg action set-column-width "70%" >/dev/null 2>&1 || true
+      send_uds_rpc "$AGENT_SOCK" "surface.command" '{"action":"set_mode","mode":"split"}'
+      ;;
+    immersive)
+      niri msg action focus-workspace 1 >/dev/null 2>&1 || true
+      niri msg action set-column-width "100%" >/dev/null 2>&1 || true
+      niri msg action fullscreen-window >/dev/null 2>&1 || true
+      send_uds_rpc "$AGENT_SOCK" "surface.command" '{"action":"set_mode","mode":"immersive"}'
+      ;;
+    *)
+      echo "error: unknown mode '$mode' (expected ambient|split|immersive)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+launch_app() {
+  local app_id="$1"
+  local target="${2:-}"
+  local layout="${3:-left_70}"
+  require_niri
+
+  niri msg action focus-workspace 1 >/dev/null 2>&1 || true
+
+  if command -v flatpak >/dev/null 2>&1; then
+    if [[ -n "$target" ]]; then
+      nohup flatpak run "$app_id" "$target" >/dev/null 2>&1 &
+    else
+      nohup flatpak run "$app_id" >/dev/null 2>&1 &
+    fi
+  else
+    echo "error: flatpak is not installed" >&2
+    exit 1
+  fi
+
+  if [[ "$layout" == "fullscreen" ]]; then
+    set_mode "immersive" "$layout"
+  else
+    set_mode "split" "$layout"
+  fi
+}
+
+close_app() {
+  local app_id="$1"
+  require_niri
+  niri msg action close-window >/dev/null 2>&1 || true
+  send_uds_rpc "$AGENT_SOCK" "surface.command" \
+    "$(printf '{"action":"close_embedded","app_id":"%s"}' "$app_id")"
+}
+
+cmd="${1:-}"
+case "$cmd" in
+  mode)
+    [[ $# -ge 2 ]] || { usage; exit 2; }
+    set_mode "$2" "${3:-left_70}"
+    ;;
+  launch)
+    [[ $# -ge 2 ]] || { usage; exit 2; }
+    launch_app "$2" "${3:-}" "${4:-left_70}"
+    ;;
+  close)
+    [[ $# -ge 2 ]] || { usage; exit 2; }
+    close_app "$2"
+    ;;
+  ptt-toggle)
+    send_uds_rpc "$VOICED_SOCK" "voice.ptt_start" '{}'
+    ;;
+  palette-toggle)
+    send_uds_rpc "$AGENT_SOCK" "surface.command" '{"action":"set_mode","mode":"ambient"}'
+    ;;
+  status)
+    require_niri
+    niri msg -j workspaces
+    niri msg -j windows
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac

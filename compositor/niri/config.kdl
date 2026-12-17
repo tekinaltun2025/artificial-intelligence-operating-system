@@ -1,0 +1,127 @@
+// AI-Native Laptop OS — Decoration-Free Niri Wayland Compositor Configuration
+// Zero window borders, zero gaps, zero taskbars; ai-shell runs on wlr-layer-shell.
+
+prefer-no-csd
+
+screenshot-path "~/Pictures/aios-shot-%Y-%m-%d_%H-%M-%S.png"
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+input {
+    keyboard {
+        xkb {
+            layout "tr,us"
+            options "grp:win_space_toggle"
+        }
+        repeat-delay 280
+        repeat-rate 36
+    }
+
+    touchpad {
+        tap
+        dwt
+        natural-scroll
+        accel-profile "adaptive"
+        scroll-method "two-finger"
+    }
+
+    mouse {
+        accel-profile "flat"
+    }
+
+    focus-follows-mouse max-scroll-amount="0%"
+}
+
+// Laptop built-in HiDPI panel
+output "eDP-1" {
+    scale 2.0
+    variable-refresh-rate on-demand=true
+}
+
+layout {
+    gaps 0
+    center-focused-column "never"
+
+    preset-column-widths {
+        proportion 0.70
+        proportion 1.0
+    }
+
+    default-column-width {
+        proportion 0.70
+    }
+
+    focus-ring {
+        off
+    }
+
+    border {
+        off
+    }
+
+    shadow {
+        off
+    }
+
+    struts {
+        left 0
+        right 0
+        top 0
+        bottom 0
+    }
+}
+
+// Launch AI-Shell on wlr-layer-shell overlay and core Wayland portal
+spawn-at-startup "/opt/aios/bin/ai-shell" "--layer-shell"
+spawn-at-startup "/usr/libexec/xdg-desktop-portal-wlr"
+
+// Force all embedded traditional apps to be borderless and tiled cleanly
+window-rule {
+    open-maximized false
+    draw-border-with-background false
+    geometry-corner-radius 0
+    clip-to-geometry true
+}
+
+// Evince / LibreOffice / Firefox embedded surfaces default to 70% column width
+window-rule {
+    match app-id="^org\\.gnome\\.Evince$"
+    default-column-width { proportion 0.70; }
+}
+
+window-rule {
+    match app-id="^org\\.mozilla\\.firefox$"
+    default-column-width { proportion 0.70; }
+}
+
+window-rule {
+    match app-id="^org\\.libreoffice\\.LibreOffice$"
+    default-column-width { proportion 0.70; }
+}
+
+binds {
+    // Push-to-Talk (Right Alt) & Silent Keyboard Palette (Ctrl+K) forwarded via IPC helper
+    Alt_R { spawn "/opt/aios/bin/surface-ctl.sh" "ptt-toggle"; }
+    Ctrl+K { spawn "/opt/aios/bin/surface-ctl.sh" "palette-toggle"; }
+
+    // Surface mode switching: ambient | split (70/30) | immersive (100%)
+    Super+1 { spawn "/opt/aios/bin/surface-ctl.sh" "mode" "ambient"; }
+    Super+2 { spawn "/opt/aios/bin/surface-ctl.sh" "mode" "split"; }
+    Super+3 { spawn "/opt/aios/bin/surface-ctl.sh" "mode" "immersive"; }
+
+    // Close active embedded surface and return to ambient canvas
+    Super+Q { close-window; }
+    Super+F { maximize-column; }
+
+    // Brightness & Audio hardware keys (Tier 0 direct hardware control)
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%+"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
+    XF86AudioMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "set" "5%+"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "set" "5%-"; }
+
+    // Safe session exit for development
+    Ctrl+Alt+Backspace { quit; }
+}

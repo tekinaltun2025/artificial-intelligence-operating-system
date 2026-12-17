@@ -1,0 +1,597 @@
+import type {
+  AgentResponse,
+  AgentTurnRequest,
+  ApprovalToken,
+  CardAction,
+  IpcNotificationMethod,
+  IpcRequestMethod,
+  JsonRpcNotification,
+  JsonRpcRequest,
+  JsonRpcResponse,
+  SurfaceCommand,
+} from '../types/protocol';
+
+export type ConnectionMode = 'connecting' | 'live' | 'demo';
+
+export type NotificationHandler = (notification: JsonRpcNotification) => void;
+export type ConnectionListener = (mode: ConnectionMode, endpoint: string) => void;
+
+export interface DemoScenarioMeta {
+  id: string;
+  label: string;
+  prompt: string;
+  badge: string;
+}
+
+export const DEMO_SCENARIOS: DemoScenarioMeta[] = [
+  {
+    id: 'bt-contract-pdf',
+    label: 'Bluetooth + Sözleşme PDF',
+    prompt: "Bluetooth kulaklığı bağla ve geçen haftaki sözleşme PDF'ini özetle",
+    badge: 'Split %70 + Kartlar',
+  },
+  {
+    id: 'brightness-60',
+    label: 'Parlaklık %60',
+    prompt: 'Ekran parlaklığını %60 yap ve sessiz profili aç',
+    badge: 'Tier 0 Kontrol',
+  },
+  {
+    id: 'tier2-delete',
+    label: 'Tier 2 Dosya Silme Onayı',
+    prompt: 'Eski yedek klasörünü (/home/user/Archive/2024-backups) kalıcı olarak sil',
+    badge: 'Tier 2 Onay',
+  },
+  {
+    id: 'focus-timer',
+    label: 'Odak Zamanlayıcı & Medya',
+    prompt: '25 dakikalık odak zamanlayıcısı başlat ve ambient sesi kıs',
+    badge: 'Timer + Medya',
+  },
+];
+
+interface PendingRpc {
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
+  timer: number;
+}
+
+function makeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `rpc-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+export class AiosIpcClient {
+  private ws: WebSocket | null = null;
+  private readonly endpoint: string;
+  private mode: ConnectionMode = 'demo';
+  private pending = new Map<string, PendingRpc>();
+  private notificationListeners = new Set<NotificationHandler>();
+  private connectionListeners = new Set<ConnectionListener>();
+  private demoBrightness = 60;
+  private demoVolume = 45;
+  private demoBluetooth = true;
+
+  constructor(endpoint?: string) {
+    const envUrl =
+      (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
+        ?.VITE_AIOS_WS_URL;
+    this.endpoint = endpoint ?? envUrl ?? 'ws://127.0.0.1:7420/rpc';
+  }
+
+  getConnectionMode(): ConnectionMode {
+    return this.mode;
+  }
+
+  getEndpoint(): string {
+    return this.endpoint;
+  }
+
+  connect(): void {
+    if (typeof WebSocket === 'undefined') {
+      this.setMode('demo');
+      return;
+    }
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
+    this.setMode('connecting');
+    try {
+      const socket = new WebSocket(this.endpoint);
+      this.ws = socket;
+
+      const connectTimeout = window.setTimeout(() => {
+        if (socket.readyState !== WebSocket.OPEN) {
+          socket.close();
+          this.setMode('demo');
+        }
+      }, 900);
+
+      socket.onopen = () => {
+        window.clearTimeout(connectTimeout);
+        this.setMode('live');
+      };
+
+      socket.onmessage = (event) => {
+        this.handleMessage(String(event.data));
+      };
+
+      socket.onerror = () => {
+        window.clearTimeout(connectTimeout);
+        this.setMode('demo');
+      };
+
+      socket.onclose = () => {
+        window.clearTimeout(connectTimeout);
+        this.ws = null;
+        for (const [id, entry] of this.pending.entries()) {
+          window.clearTimeout(entry.timer);
+          entry.reject(new Error('IPC socket closed'));
+          this.pending.delete(id);
+        }
+        this.setMode('demo');
+      };
+    } catch {
+      this.setMode('demo');
+    }
+  }
+
+  disconnect(): void {
+    if (this.ws) {
+      this.ws.close();
+      this.ws = null;
+    }
+    this.setMode('demo');
+  }
+
+  onNotification(handler: NotificationHandler): () => void {
+    this.notificationListeners.add(handler);
+    return () => {
+      this.notificationListeners.delete(handler);
+    };
+  }
+
+  onConnectionChange(handler: ConnectionListener): () => void {
+    this.connectionListeners.add(handler);
+    handler(this.mode, this.endpoint);
+    return () => {
+      this.connectionListeners.delete(handler);
+    };
+  }
+
+  async call<R = unknown>(method: IpcRequestMethod, params: Record<string, unknown> = {}): Promise<R> {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      const id = makeId();
+      const payload: JsonRpcRequest = {
+        jsonrpc: '2.0',
+        id,
+        method,
+        params,
+      };
+      return new Promise<R>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          this.pending.delete(id);
+          reject(new Error(`JSON-RPC timeout for ${method}`));
+        }, 10000);
+
+        this.pending.set(id, {
+          resolve: (val) => resolve(val as R),
+          reject,
+          timer,
+        });
+        this.ws!.send(JSON.stringify(payload));
+      });
+    }
+
+    return this.simulateLocalRpc(method, params) as Promise<R>;
+  }
+
+  async submitTurn(req: AgentTurnRequest): Promise<AgentResponse> {
+    return this.call<AgentResponse>('agent.turn', { ...req });
+  }
+
+  async approveAction(action: CardAction, token: ApprovalToken): Promise<AgentResponse> {
+    return this.call<AgentResponse>('agent.approve', {
+      action,
+      approval_token: token,
+    });
+  }
+
+  async sendSurfaceCommand(command: SurfaceCommand): Promise<{ ok: boolean }> {
+    return this.call<{ ok: boolean }>('surface.command', { ...command });
+  }
+
+  async pttStart(): Promise<void> {
+    await this.call('voice.ptt_start', {});
+  }
+
+  async pttStop(): Promise<void> {
+    await this.call('voice.ptt_stop', {});
+  }
+
+  async bargeIn(): Promise<void> {
+    await this.call('voice.barge_in', { reason: 'user_interrupt' });
+  }
+
+  private setMode(next: ConnectionMode): void {
+    this.mode = next;
+    for (const listener of this.connectionListeners) {
+      listener(next, this.endpoint);
+    }
+  }
+
+  private emitNotification(method: IpcNotificationMethod, params: Record<string, unknown>): void {
+    const note: JsonRpcNotification = {
+      jsonrpc: '2.0',
+      method,
+      params,
+    };
+    for (const listener of this.notificationListeners) {
+      listener(note);
+    }
+  }
+
+  private handleMessage(raw: string): void {
+    const lines = raw.split('\n').filter((line) => line.trim().length > 0);
+    for (const line of lines) {
+      try {
+        const msg = JSON.parse(line) as Partial<JsonRpcResponse & JsonRpcNotification>;
+        if (typeof msg.id === 'string') {
+          const entry = this.pending.get(msg.id);
+          if (!entry) continue;
+          window.clearTimeout(entry.timer);
+          this.pending.delete(msg.id);
+          if (msg.error) {
+            entry.reject(new Error(`${msg.error.code}: ${msg.error.message}`));
+          } else {
+            entry.resolve(msg.result);
+          }
+        } else if (typeof msg.method === 'string') {
+          for (const listener of this.notificationListeners) {
+            listener(msg as JsonRpcNotification);
+          }
+        }
+      } catch {
+        // Ignore malformed non-JSON frames from bridge
+      }
+    }
+  }
+
+  private async simulateLocalRpc(
+    method: IpcRequestMethod,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    switch (method) {
+      case 'voice.ptt_start':
+        this.emitNotification('voice.state_changed', {
+          state: 'listening',
+          wake_word_enabled: true,
+          battery_percent: 84,
+        });
+        return { ok: true };
+
+      case 'voice.ptt_stop':
+        this.emitNotification('voice.state_changed', {
+          state: 'processing',
+          wake_word_enabled: true,
+          battery_percent: 84,
+        });
+        return { ok: true };
+
+      case 'voice.barge_in':
+        this.emitNotification('voice.tts_interrupted', {
+          reason: String(params.reason ?? 'user_barge_in'),
+          elapsed_ms: 420,
+        });
+        this.emitNotification('voice.state_changed', {
+          state: 'idle',
+          wake_word_enabled: true,
+          battery_percent: 84,
+        });
+        return { ok: true };
+
+      case 'voice.get_state':
+        return { state: 'idle', wake_word_enabled: true, battery_percent: 84 };
+
+      case 'surface.command':
+        return { ok: true, applied: params };
+
+      case 'agent.approve': {
+        const action = (params.action ?? {}) as Partial<CardAction>;
+        const target = action.target ?? '/home/user/Archive/2024-backups';
+        this.emitNotification('policy.audit_event', {
+          action: action.tool ?? action.id ?? 'approved_action',
+          target,
+          tier: 2,
+          decision: 'allowed',
+          timestamp: new Date().toISOString(),
+        });
+        return {
+          turn_id: makeId(),
+          surface_mode: 'ambient',
+          spoken_text: 'Onay doğrulandı, işlem güvenli denetim kaydıyla tamamlandı.',
+          embedded_surface: null,
+          cards: [
+            {
+              id: `done-${Date.now()}`,
+              type: 'summary',
+              title: 'Tier 2 İşlem Tamamlandı',
+              subtitle: action.label ?? 'Onaylı Sistem Eylemi',
+              status: 'verified',
+              body: `${target} üzerindeki işlem imza doğrulaması ile yürütüldü ve denetim günlüğüne yazıldı.`,
+              items: [
+                {
+                  title: 'Denetim İzi',
+                  detail: `Tool: ${action.tool ?? 'os.policy.exec'} • İmza doğrulandı`,
+                  severity: 'info',
+                },
+              ],
+            },
+          ],
+        } satisfies AgentResponse;
+      }
+
+      case 'agent.turn':
+        return this.buildDemoTurnResponse(
+          String(params.utterance ?? ''),
+          Boolean(params.silent_mode),
+        );
+
+      default:
+        return { ok: true };
+    }
+  }
+
+  private buildDemoTurnResponse(utterance: string, silentMode: boolean): AgentResponse {
+    const q = utterance.toLocaleLowerCase('tr-TR');
+    const turnId = makeId();
+
+    if (q.includes('sil') || q.includes('delete') || q.includes('onay') || q.includes('backup')) {
+      this.emitNotification('policy.audit_event', {
+        action: 'fs.delete_recursive',
+        target: '/home/user/Archive/2024-backups',
+        tier: 2,
+        decision: 'pending_approval',
+        timestamp: new Date().toISOString(),
+      });
+      return {
+        turn_id: turnId,
+        surface_mode: 'ambient',
+        spoken_text: silentMode
+          ? ''
+          : 'Bu işlem geri alınamaz. Devam etmeden önce Tier 2 onayınızı bekliyorum.',
+        embedded_surface: null,
+        cards: [
+          {
+            id: 'card-tier2-delete',
+            type: 'approval',
+            title: 'Kalıcı Klasör Silme Onayı',
+            subtitle: 'Tier 2 • Geri Alınamaz İşlem',
+            status: 'awaiting_approval',
+            body: '/home/user/Archive/2024-backups dizini ve içindeki 142 dosya (3.8 GB) kalıcı olarak silinecek.',
+            items: [
+              {
+                title: 'Hedef Dizin',
+                detail: '/home/user/Archive/2024-backups',
+                severity: 'high',
+              },
+              {
+                title: 'Politika Kontrolü',
+                detail: 'aios-policy: ~/.ssh, ~/.gnupg, /etc kara listesi dışında ancak Tier 2 onay zorunlu.',
+                severity: 'medium',
+              },
+            ],
+            actions: [
+              {
+                id: 'approve-delete-backups',
+                label: 'Onayla ve Kalıcı Sil',
+                tier: 2,
+                tool: 'fs.delete_recursive',
+                target: '/home/user/Archive/2024-backups',
+              },
+              {
+                id: 'move-to-quarantine',
+                label: 'Bunun Yerine Karantinaya Taşı',
+                tier: 1,
+                tool: 'fs.quarantine',
+                target: '/home/user/Archive/2024-backups',
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    if (q.includes('parlak') || q.includes('brightness') || q.includes('%60') || q.includes('ses')) {
+      this.demoBrightness = 60;
+      return {
+        turn_id: turnId,
+        surface_mode: 'ambient',
+        spoken_text: silentMode ? '' : 'Ekran parlaklığı yüzde altmışa ayarlandı.',
+        embedded_surface: null,
+        cards: [
+          {
+            id: 'card-sys-brightness',
+            type: 'system_control',
+            title: 'Sistem & Donanım Kontrolü',
+            subtitle: 'Tier 0 Deterministik Yönlendirme',
+            status: 'applied',
+            body: 'Parlaklık %60 olarak uygulandı. Anlık donanım parametrelerini aşağıdan ince ayarlayabilirsiniz.',
+            items: [
+              {
+                title: 'Ekran Parlaklığı',
+                detail: `${this.demoBrightness}% (eDP-1 • HiDPI)`,
+                severity: 'info',
+              },
+              {
+                title: 'Ses Çıkışı',
+                detail: `${this.demoVolume}% (PipeWire AEC Aktif)`,
+                severity: 'info',
+              },
+              {
+                title: 'Bluetooth Ses',
+                detail: this.demoBluetooth ? 'Bağlı • Sony WH-1000XM5' : 'Hazır',
+                severity: 'info',
+              },
+            ],
+            actions: [
+              {
+                id: 'sys-quiet-profile',
+                label: 'Sessiz Güç Profili',
+                tier: 0,
+                tool: 'power.set_profile',
+                target: 'power-saver',
+              },
+              {
+                id: 'sys-dnd-toggle',
+                label: 'Bildirimleri Sustur',
+                tier: 0,
+                tool: 'shell.dnd',
+                target: 'on',
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    if (q.includes('zamanlay') || q.includes('timer') || q.includes('odak') || q.includes('medya')) {
+      return {
+        turn_id: turnId,
+        surface_mode: 'ambient',
+        spoken_text: silentMode ? '' : '25 dakikalık odak zamanlayıcısı başlatıldı.',
+        embedded_surface: null,
+        cards: [
+          {
+            id: 'card-focus-timer',
+            type: 'media_or_timer',
+            title: 'Odak Zamanlayıcısı',
+            subtitle: 'Derin Çalışma Oturumu • 25:00',
+            status: 'running',
+            body: 'PipeWire ambient ses kanalı %25 seviyesinde tutuluyor; arka plan bildirimleri ertelendi.',
+            items: [
+              {
+                title: 'Kalan Süre',
+                detail: '25:00',
+                severity: 'info',
+              },
+              {
+                title: 'Arka Plan Sesi',
+                detail: 'Lo-Fi Obsidian Stream • PipeWire AEC Korumalı',
+                severity: 'info',
+              },
+            ],
+            actions: [
+              {
+                id: 'timer-toggle',
+                label: 'Duraklat / Sürdür',
+                tier: 0,
+                tool: 'timer.toggle',
+                target: 'focus-25',
+              },
+              {
+                id: 'timer-reset',
+                label: 'Sıfırla',
+                tier: 0,
+                tool: 'timer.reset',
+                target: 'focus-25',
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    // Default / "Bluetooth + Sözleşme PDF" full multi-card + split embedded surface scenario
+    this.demoBluetooth = true;
+    return {
+      turn_id: turnId,
+      surface_mode: 'split',
+      spoken_text: silentMode
+        ? ''
+        : 'Sony kulaklık bağlandı ve sözleşme PDF’i sol alana açıldı. İki kritik risk maddesi buldum.',
+      embedded_surface: {
+        app_id: 'org.gnome.Evince',
+        target: '/home/user/Documents/Tedarik_Sozlesmesi_2026.pdf',
+        layout: 'left_70',
+      },
+      cards: [
+        {
+          id: 'card-contract-summary',
+          type: 'summary',
+          title: 'Tedarik Sözleşmesi — Özet & Riskler',
+          subtitle: 'memoryd • Tedarik_Sozlesmesi_2026.pdf',
+          status: 'ready',
+          body: '42 sayfalık tedarik sözleşmesi tarandı. Ödeme vadesi ve fesih tazminatı maddeleri öne çıkıyor.',
+          items: [
+            {
+              title: 'Madde 8.2 — Tek Taraflı Fesih Cezası',
+              detail: '30 gün önceden bildirim yapılmazsa kalan yıllık bedelin %18’i oranında ceza öngörülüyor.',
+              severity: 'high',
+            },
+            {
+              title: 'Madde 12.1 — Veri Saklama & Denetim',
+              detail: 'Alt yüklenici loglarının 36 ay AB bölgesinde tutulması zorunlu.',
+              severity: 'medium',
+            },
+            {
+              title: 'Bluetooth Bağlantısı',
+              detail: 'Sony WH-1000XM5 (LDAC) bağlandı; PipeWire WebRTC AEC aktif.',
+              severity: 'info',
+            },
+          ],
+        },
+        {
+          id: 'card-contract-actions',
+          type: 'action_list',
+          title: 'Önerilen Sonraki Adımlar',
+          subtitle: 'Bağlamsal Eylemler',
+          status: 'interactive',
+          actions: [
+            {
+              id: 'send-legal-email',
+              label: 'Hukuk Ekibine Risk Özeti Gönder',
+              tier: 2,
+              tool: 'mail.send_summary',
+              target: 'hukuk@sirket.example',
+            },
+            {
+              id: 'export-markdown-notes',
+              label: 'Özet Notunu Belleğe Kaydet',
+              tier: 1,
+              tool: 'memory.index',
+              target: '/home/user/Notes/Tedarik_Risk_Ozeti.md',
+            },
+          ],
+        },
+        {
+          id: 'card-embedded-evince',
+          type: 'embedded_surface',
+          title: 'Gömülü Uygulama Yüzeyi',
+          subtitle: 'org.gnome.Evince • Çerçevesiz %70',
+          status: 'split',
+          body: 'Geleneksel PDF okuyucu Wayland yüzeyine gömüldü.',
+          actions: [
+            {
+              id: 'surface-immersive',
+              label: 'Tam Ekran (Immersive)',
+              tier: 0,
+              tool: 'surface.command',
+              target: 'immersive',
+            },
+            {
+              id: 'surface-ambient',
+              label: 'Ambient Kanvasa Dön',
+              tier: 0,
+              tool: 'surface.command',
+              target: 'ambient',
+            },
+          ],
+        },
+      ],
+    };
+  }
+}

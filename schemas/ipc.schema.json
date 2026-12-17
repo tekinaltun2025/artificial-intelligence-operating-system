@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aios.local/schemas/ipc.schema.json",
+  "title": "AI-OS IPC Protocol (JSON-RPC 2.0 / NDJSON over Unix Domain Sockets)",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/JsonRpcRequest" },
+    { "$ref": "#/$defs/JsonRpcResponse" },
+    { "$ref": "#/$defs/JsonRpcNotification" }
+  ],
+  "$defs": {
+    "JsonRpcRequest": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "type": "string" },
+        "method": {
+          "type": "string",
+          "enum": [
+            "voice.ptt_start",
+            "voice.ptt_stop",
+            "voice.barge_in",
+            "voice.speak",
+            "voice.set_battery",
+            "voice.get_state",
+            "agent.turn",
+            "agent.approve",
+            "memory.index",
+            "memory.search",
+            "surface.command"
+          ]
+        },
+        "params": { "type": "object" }
+      }
+    },
+    "JsonRpcResponse": {
+      "type": "object",
+      "required": ["jsonrpc", "id"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "type": "string" },
+        "result": {},
+        "error": { "$ref": "#/$defs/JsonRpcError" }
+      }
+    },
+    "JsonRpcNotification": {
+      "type": "object",
+      "required": ["jsonrpc", "method", "params"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "method": {
+          "type": "string",
+          "enum": [
+            "voice.state_changed",
+            "voice.transcript_partial",
+            "voice.transcript_final",
+            "voice.tts_interrupted",
+            "agent.card_stream",
+            "policy.audit_event"
+          ]
+        },
+        "params": { "type": "object" }
+      }
+    },
+    "JsonRpcError": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "integer" },
+        "message": { "type": "string" },
+        "data": {}
+      }
+    }
+  }
+}

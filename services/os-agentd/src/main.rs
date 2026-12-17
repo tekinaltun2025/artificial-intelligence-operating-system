@@ -1,0 +1,54 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use aios_policy::PolicyEngine;
+use os_agentd::{AgentDaemon, LinuxSystemToolBridge};
+use tracing::info;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let socket_path = std::env::var("AIOS_AGENT_SOCK")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/tmp/aios-agent.sock"));
+    let memory_socket = std::env::var("AIOS_MEMORY_SOCK")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let signing_secret = std::env::var("AIOS_POLICY_SECRET")
+        .unwrap_or_else(|_| "aios-dev-signing-secret".to_string());
+    let audit_log_path = std::env::var("AIOS_AUDIT_LOG")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+
+    let policy = Arc::new(PolicyEngine::new(signing_secret, audit_log_path));
+    let tools = Arc::new(LinuxSystemToolBridge::new());
+    let daemon = Arc::new(AgentDaemon::new(policy, tools, memory_socket));
+
+    let server_handle = daemon.serve_uds(socket_path.clone()).await?;
+    info!("os-agentd ready on {}", socket_path.display());
+
+    tokio::select! {
+        res = server_handle => {
+            if let Err(e) = res {
+                tracing::error!("os-agentd server task terminated: {e}");
+            }
+        }
+        _ = tokio::signal::ctrl_c() => {
+            info!("os-agentd shutting down on Ctrl+C");
+        }
+    }
+
+    if socket_path.exists() {
+        let _ = std::fs::remove_file(&socket_path);
+    }
+
+    Ok(())
+}

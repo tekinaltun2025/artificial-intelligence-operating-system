@@ -1,0 +1,20 @@
+[Unit]
+Description=AI-Native OS Core Agent Runtime & Policy Bridge (os-agentd)
+Documentation=https://aios.local/docs/architecture
+After=voiced.service memoryd.service dbus.service
+Wants=voiced.service memoryd.service
+
+[Service]
+Type=simple
+Environment=AIOS_RUN_DIR=%t/aios
+Environment=AIOS_AGENT_SOCK=%t/aios/agent.sock
+Environment=AIOS_VOICED_SOCK=%t/aios/voiced.sock
+Environment=AIOS_MEMORY_SOCK=%t/aios/memory.sock
+Environment=AIOS_WS_ADDR=127.0.0.1:7420
+ExecStartPre=/bin/mkdir -p %t/aios
+ExecStart=/opt/aios/bin/os-agentd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

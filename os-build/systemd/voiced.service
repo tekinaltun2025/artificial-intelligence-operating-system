@@ -1,0 +1,20 @@
+[Unit]
+Description=AI-Native OS Voice Perception & TTS Daemon (voiced)
+Documentation=https://aios.local/docs/architecture
+After=pipewire.service pipewire-pulse.service wireplumber.service
+Wants=pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+Environment=AIOS_RUN_DIR=%t/aios
+Environment=AIOS_VOICED_SOCK=%t/aios/voiced.sock
+Environment=AIOS_MIC_NODE=aios_mic_clean
+Environment=AIOS_SINK_NODE=aios_speaker_ref
+ExecStartPre=/bin/mkdir -p %t/aios
+ExecStart=/opt/aios/bin/voiced
+Restart=on-failure
+RestartSec=2
+Nice=-5
+
+[Install]
+WantedBy=default.target

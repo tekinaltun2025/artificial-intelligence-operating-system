@@ -1,0 +1,22 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node / Web Shell
+node_modules/
+shell/ai-shell/dist/
+shell/ai-shell/.vite/
+
+# Runtime & OS build artifacts
+*.sock
+*.log
+*.jsonl
+*.iso
+*.raw
+os-build/mkosi/mkosi.output/
+os-build/mkosi/mkosi.cache/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
