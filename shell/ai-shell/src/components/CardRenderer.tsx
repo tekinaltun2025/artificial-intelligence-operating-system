@@ -126,10 +126,18 @@ export const CardRenderer: React.FC<CardRendererProps> = ({ card, compact = fals
             <button
               key={action.id}
               type="button"
-              className={`card-action-btn tier-${action.tier}`}
+              className={`card-action-btn tier-${action.tier} ${action.snippet ? 'card-action-btn--rich' : ''}`}
               onClick={() => handleCardAction(action)}
             >
-              <span>{action.label}</span>
+              {action.snippet ? (
+                <div className="card-action-copy">
+                  <span className="card-action-label">{action.label}</span>
+                  {action.target && <code className="card-action-path">{action.target}</code>}
+                  <p className="card-action-snippet">{action.snippet}</p>
+                </div>
+              ) : (
+                <span>{action.label}</span>
+              )}
               <span className="tier-badge">{TIER_LABEL[action.tier]}</span>
             </button>
           ))}

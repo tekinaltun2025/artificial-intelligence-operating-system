@@ -20,6 +20,19 @@ export interface CardAction {
   tier: RiskTier;
   tool?: string;
   target?: string;
+  snippet?: string;
+}
+
+export interface MemorySearchHit {
+  id: string;
+  path: string;
+  title: string;
+  snippet: string;
+  score: number;
+}
+
+export interface MemorySearchResponse {
+  hits: MemorySearchHit[];
 }
 
 export interface CardItem {

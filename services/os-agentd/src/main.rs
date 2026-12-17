@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use aios_policy::PolicyEngine;
 use os_agentd::llm::{HybridLlmRouter, HybridRouterConfig};
+use os_agentd::surface::NiriSurfaceController;
 use os_agentd::{AgentDaemon, LinuxSystemToolBridge};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -31,7 +32,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let policy = Arc::new(PolicyEngine::new(signing_secret, audit_log_path));
     let tools = Arc::new(LinuxSystemToolBridge::new());
-    let mut daemon = AgentDaemon::new(policy, tools, memory_socket);
+    let mut daemon = AgentDaemon::new(policy, tools, memory_socket)
+        .with_surface_controller(NiriSurfaceController::from_env());
 
     let llm_config = HybridRouterConfig::from_env();
     if let Some(router) = HybridLlmRouter::from_config(&llm_config) {

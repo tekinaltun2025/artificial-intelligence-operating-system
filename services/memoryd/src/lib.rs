@@ -1,6 +1,7 @@
 //! Local hybrid semantic memory daemon library.
 
 pub mod sqlite_store;
+pub mod watcher;
 pub use sqlite_store::SqliteFtsMemoryStore;
 
 use std::collections::{HashMap, HashSet};
@@ -422,6 +423,11 @@ impl MemoryDaemon {
         guard.upsert(doc)
     }
 
+    pub async fn remove_document(&self, id: &str) -> bool {
+        let mut guard = self.index.write().await;
+        guard.remove(id)
+    }
+
     pub async fn search(&self, query: MemorySearchQuery) -> Vec<MemorySearchHit> {
         let guard = self.index.read().await;
         guard.search(&query)
@@ -572,8 +578,115 @@ const MAX_INDEXED_FILE_BYTES: u64 = 512 * 1024;
 const INDEXABLE_EXTENSIONS: &[&str] = &["md", "txt", "json", "rs", "toml"];
 const SKIPPED_DIR_NAMES: &[&str] = &[".git", "target", "node_modules", ".ssh"];
 
-fn should_skip_dir_name(name: &str) -> bool {
+pub(crate) fn should_skip_dir_name(name: &str) -> bool {
     name.starts_with('.') || SKIPPED_DIR_NAMES.contains(&name)
+}
+
+pub(crate) fn is_supported_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .is_some_and(|ext| INDEXABLE_EXTENSIONS.contains(&ext.as_str()))
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+pub(crate) fn normalize_path_for_id(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = abs.as_path();
+    loop {
+        if let Ok(canon) = std::fs::canonicalize(cursor) {
+            let mut out = canon;
+            for seg in tail.into_iter().rev() {
+                out.push(seg);
+            }
+            return lexical_normalize(&out);
+        }
+        let Some(name) = cursor.file_name() else {
+            return lexical_normalize(&abs);
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            return lexical_normalize(&abs);
+        };
+        cursor = parent;
+    }
+}
+
+pub(crate) fn document_id_for_path(path: &Path) -> String {
+    let norm = normalize_path_for_id(path);
+    format!("file:{}", norm.to_string_lossy())
+}
+
+pub(crate) fn read_indexable_file(path: &Path) -> Option<MemoryDocument> {
+    let norm = normalize_path_for_id(path);
+    let path_str = norm.to_string_lossy().to_string();
+    if is_secret_path(&path_str) {
+        return None;
+    }
+
+    let meta = std::fs::symlink_metadata(&norm).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+
+    let name_str = norm.file_name()?.to_string_lossy();
+    if name_str.starts_with('.') {
+        return None;
+    }
+
+    let ext = norm
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())?;
+    if !INDEXABLE_EXTENSIONS.contains(&ext.as_str()) {
+        return None;
+    }
+
+    if meta.len() > MAX_INDEXED_FILE_BYTES {
+        return None;
+    }
+
+    let content = std::fs::read_to_string(&norm).ok()?;
+    let updated_at = meta
+        .modified()
+        .ok()
+        .map(DateTime::<Utc>::from)
+        .unwrap_or_else(Utc::now);
+
+    Some(MemoryDocument {
+        id: format!("file:{path_str}"),
+        path: path_str,
+        title: name_str.to_string(),
+        content,
+        tags: vec![ext],
+        updated_at,
+    })
 }
 
 fn collect_directory_documents(root: &Path) -> Result<Vec<MemoryDocument>, String> {
@@ -627,42 +740,9 @@ fn collect_directory_documents(root: &Path) -> Result<Vec<MemoryDocument>, Strin
                 continue;
             }
 
-            let Some(ext) = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase())
-            else {
-                continue;
-            };
-            if !INDEXABLE_EXTENSIONS.contains(&ext.as_str()) {
-                continue;
+            if let Some(doc) = read_indexable_file(&path) {
+                docs.push(doc);
             }
-
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            if metadata.len() > MAX_INDEXED_FILE_BYTES {
-                continue;
-            }
-
-            let Ok(content) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-
-            let updated_at = metadata
-                .modified()
-                .ok()
-                .map(DateTime::<Utc>::from)
-                .unwrap_or_else(Utc::now);
-
-            docs.push(MemoryDocument {
-                id: format!("file:{path_str}"),
-                path: path_str,
-                title: name_str.to_string(),
-                content,
-                tags: vec![ext],
-                updated_at,
-            });
         }
     }
 

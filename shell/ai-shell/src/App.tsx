@@ -19,6 +19,26 @@ interface PendingApproval {
   card: Card;
 }
 
+interface LivePushToast {
+  id: number;
+  kind: 'tts_interrupted' | 'state_changed';
+  message: string;
+  fading: boolean;
+}
+
+function extractMemorySearchQuery(input: string): string | null {
+  const trimmed = input.trim();
+  const slashMatch = /^\/search\s+(.+)$/i.exec(trimmed);
+  if (slashMatch) {
+    return slashMatch[1].trim();
+  }
+  const naturalMatch = /^ara\s+(.+)$/i.exec(trimmed);
+  if (naturalMatch) {
+    return naturalMatch[1].trim();
+  }
+  return null;
+}
+
 function buildApprovalToken(action: CardAction): ApprovalToken {
   const randomHex = Math.random().toString(16).slice(2, 10);
   return {
@@ -53,6 +73,7 @@ export const App: React.FC = () => {
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [approvalChecked, setApprovalChecked] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [livePushToast, setLivePushToast] = useState<LivePushToast | null>(null);
   const [clockText, setClockText] = useState(() =>
     new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
   );
@@ -62,8 +83,30 @@ export const App: React.FC = () => {
 
   const pttHoldTimerRef = useRef<number | null>(null);
   const streamTimerRef = useRef<number | null>(null);
+  const pushToastFadeTimerRef = useRef<number | null>(null);
+  const pushToastClearTimerRef = useRef<number | null>(null);
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
   const preApprovalUxRef = useRef<ShellUxState>('card_canvas');
+
+  const triggerLivePushToast = useCallback(
+    (kind: LivePushToast['kind'], message: string) => {
+      if (pushToastFadeTimerRef.current) {
+        window.clearTimeout(pushToastFadeTimerRef.current);
+      }
+      if (pushToastClearTimerRef.current) {
+        window.clearTimeout(pushToastClearTimerRef.current);
+      }
+      const id = Date.now();
+      setLivePushToast({ id, kind, message, fading: false });
+      pushToastFadeTimerRef.current = window.setTimeout(() => {
+        setLivePushToast((curr) => (curr && curr.id === id ? { ...curr, fading: true } : curr));
+      }, 2600);
+      pushToastClearTimerRef.current = window.setTimeout(() => {
+        setLivePushToast((curr) => (curr && curr.id === id ? null : curr));
+      }, 3300);
+    },
+    [],
+  );
 
   // Update clock once every 15s
   useEffect(() => {
@@ -79,6 +122,22 @@ export const App: React.FC = () => {
   useEffect(() => {
     const unsubConn = ipc.onConnectionChange((mode) => {
       setConnectionMode(mode);
+      if (mode === 'live') {
+        void ipc
+          .getVoiceState()
+          .then((state) => {
+            if (state.state) setVoiceState(state.state);
+            if (typeof state.wake_word_enabled === 'boolean') {
+              setWakeWordEnabled(state.wake_word_enabled);
+            }
+            if (typeof state.battery_percent === 'number') {
+              setBatteryPercent(state.battery_percent);
+            }
+          })
+          .catch(() => {
+            // Keep current defaults if voiced is not yet reachable
+          });
+      }
     });
 
     const unsubNotif = ipc.onNotification((note) => {
@@ -92,6 +151,14 @@ export const App: React.FC = () => {
           if (p.state) setVoiceState(p.state);
           if (typeof p.wake_word_enabled === 'boolean') setWakeWordEnabled(p.wake_word_enabled);
           if (typeof p.battery_percent === 'number') setBatteryPercent(p.battery_percent);
+          const stateLabel = p.state ?? 'updated';
+          const batteryNote =
+            typeof p.battery_percent === 'number' && p.battery_percent < 20
+              ? ' • Wake-Word PAUSED <20%'
+              : p.wake_word_enabled === false
+                ? ' • Wake-Word PAUSED'
+                : '';
+          triggerLivePushToast('state_changed', `voice.state_changed • ${stateLabel}${batteryNote}`);
           break;
         }
         case 'voice.transcript_partial':
@@ -100,9 +167,13 @@ export const App: React.FC = () => {
         case 'voice.transcript_final':
           setPartialTranscript(String(note.params.text ?? ''));
           break;
-        case 'voice.tts_interrupted':
-          setStatusNotice(`TTS kesildi (${String(note.params.reason ?? 'barge-in')})`);
+        case 'voice.tts_interrupted': {
+          const reason = String(note.params.reason ?? 'barge-in');
+          const elapsed =
+            typeof note.params.elapsed_ms === 'number' ? ` (${note.params.elapsed_ms}ms)` : '';
+          triggerLivePushToast('tts_interrupted', `TTS kesildi • ${reason}${elapsed}`);
           break;
+        }
         case 'policy.audit_event': {
           const p = note.params as { action?: string; decision?: string; tier?: number };
           setStatusNotice(`Denetim: ${p.action ?? 'eylem'} • Tier ${p.tier ?? 0} → ${p.decision ?? 'ok'}`);
@@ -115,11 +186,13 @@ export const App: React.FC = () => {
 
     ipc.connect();
     return () => {
+      if (pushToastFadeTimerRef.current) window.clearTimeout(pushToastFadeTimerRef.current);
+      if (pushToastClearTimerRef.current) window.clearTimeout(pushToastClearTimerRef.current);
       unsubConn();
       unsubNotif();
       ipc.disconnect();
     };
-  }, [ipc]);
+  }, [ipc, triggerLivePushToast]);
 
   // Auto-clear transient status notices
   useEffect(() => {
@@ -189,16 +262,68 @@ export const App: React.FC = () => {
       setVoiceState('processing');
       setPartialTranscript(trimmed);
 
-      const response = await ipc.submitTurn({
-        utterance: trimmed,
-        silent_mode: silentMode,
-      });
+      const memoryQuery = extractMemorySearchQuery(trimmed);
+      if (memoryQuery !== null) {
+        try {
+          const hits = await ipc.searchMemory(memoryQuery, 5);
+          const response: AgentResponse = {
+            turn_id: `mem-${Date.now()}`,
+            surface_mode: 'ambient',
+            spoken_text: silentMode
+              ? ''
+              : `"${memoryQuery}" için ${hits.length} bellek sonucu bulundu.`,
+            embedded_surface: null,
+            cards: [
+              {
+                id: `card-memory-search-${Date.now()}`,
+                type: 'action_list',
+                title: `Bellek Araması: "${memoryQuery}"`,
+                subtitle: `memoryd • ${hits.length} sonuç (${connectionMode === 'live' ? 'LIVE WS' : 'DEMO'})`,
+                status: hits.length > 0 ? 'ready' : 'empty',
+                body:
+                  hits.length > 0
+                    ? 'Açmak veya incelemek istediğiniz dosya sonucuna tıklayın.'
+                    : `"${memoryQuery}" ile eşleşen yerel bellek kaydı bulunamadı.`,
+                actions: hits.map((hit, idx) => ({
+                  id: `mem-hit-${hit.id || idx}`,
+                  label: hit.title || hit.path,
+                  tier: 0,
+                  tool: 'memory.open',
+                  target: hit.path,
+                  snippet: hit.snippet,
+                })),
+              },
+            ],
+          };
+          streamTimerRef.current = window.setTimeout(() => {
+            applyAgentResponse(response, silentMode);
+          }, 160);
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : 'Bellek araması başarısız';
+          setStatusNotice(`Bellek araması hatası: ${errMsg}`);
+          setVoiceState('idle');
+          setUxState(cards.length > 0 ? (embeddedSurface ? 'embedded_split' : 'card_canvas') : 'ambient');
+        }
+        return;
+      }
 
-      streamTimerRef.current = window.setTimeout(() => {
-        applyAgentResponse(response, silentMode);
-      }, 260);
+      try {
+        const response = await ipc.submitTurn({
+          utterance: trimmed,
+          silent_mode: silentMode,
+        });
+
+        streamTimerRef.current = window.setTimeout(() => {
+          applyAgentResponse(response, silentMode);
+        }, 260);
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Ajan isteği başarısız';
+        setStatusNotice(`IPC hatası: ${errMsg}`);
+        setVoiceState('idle');
+        setUxState(cards.length > 0 ? (embeddedSurface ? 'embedded_split' : 'card_canvas') : 'ambient');
+      }
     },
-    [applyAgentResponse, ipc],
+    [applyAgentResponse, cards.length, connectionMode, embeddedSurface, ipc],
   );
 
   const handlePttStart = useCallback(() => {
@@ -321,6 +446,11 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (action.tool === 'memory.open' && action.target) {
+        setStatusNotice(`Bellek kaydı açıldı: ${action.target}`);
+        return;
+      }
+
       setStatusNotice(`Çalıştırıldı (Tier ${action.tier}): ${action.label}`);
     },
     [handleSurfaceModeChange, uxState],
@@ -347,6 +477,15 @@ export const App: React.FC = () => {
     setUxState(embeddedSurface ? 'embedded_split' : cards.length > 0 ? 'card_canvas' : 'ambient');
   }, [cards.length, embeddedSurface, pendingApproval]);
 
+  const wakeWordPaused = !wakeWordEnabled || batteryPercent < 20;
+  const wakeWordLabel =
+    batteryPercent < 20
+      ? 'Wake-Word PAUSED <20%'
+      : wakeWordEnabled
+        ? 'Wake-Word ON'
+        : 'Wake-Word PAUSED <20%';
+  const paletteMemoryQuery = extractMemorySearchQuery(paletteQuery);
+
   const filteredScenarios = DEMO_SCENARIOS.filter((s) => {
     const q = paletteQuery.trim().toLocaleLowerCase('tr-TR');
     if (!q) return true;
@@ -361,20 +500,36 @@ export const App: React.FC = () => {
       {/* Ambient neural aura backdrop (purely CSS, zero desktop chrome) */}
       <div className="ambient-aura" aria-hidden="true" />
 
-      {/* Minimal top telemetry ribbon (NOT a taskbar or window bar) */}
+      {/* Minimal top Live Status & Notification Strip (NOT a taskbar or window bar) */}
       {surfaceMode !== 'immersive' && (
         <header className="ambient-telemetry-bar">
           <div className="telemetry-left">
             <span className={`conn-indicator conn-${connectionMode}`}>
               <span className="conn-dot" />
               {connectionMode === 'live'
-                ? 'os-agentd Live IPC'
+                ? 'LIVE WS'
                 : connectionMode === 'connecting'
-                  ? 'Bağlanıyor...'
-                  : 'Yerel Demo Modu'}
+                  ? 'CONNECTING'
+                  : 'DEMO'}
+            </span>
+            <span className={`telemetry-chip wake-word-chip ${wakeWordPaused ? 'is-paused' : 'is-on'}`}>
+              {wakeWordLabel}
             </span>
             <span className="telemetry-chip">PipeWire AEC</span>
             <span className="telemetry-chip">UX: {uxState}</span>
+          </div>
+
+          <div className="telemetry-notify-strip" aria-live="polite">
+            {livePushToast && (
+              <div
+                key={livePushToast.id}
+                className={`live-push-pill kind-${livePushToast.kind} ${livePushToast.fading ? 'is-fading' : ''}`}
+                role="status"
+              >
+                <span className="live-push-dot" />
+                <span>{livePushToast.message}</span>
+              </div>
+            )}
           </div>
 
           <div className="telemetry-right">
@@ -393,7 +548,9 @@ export const App: React.FC = () => {
                 Ambient Kanvasa Dön
               </button>
             )}
-            <span className="telemetry-chip">Pil %{batteryPercent}</span>
+            <span className={`telemetry-chip battery-chip ${batteryPercent < 20 ? 'is-low' : ''}`}>
+              Pil %{batteryPercent}
+            </span>
             <span className="telemetry-clock">{clockText}</span>
           </div>
         </header>
@@ -548,28 +705,62 @@ export const App: React.FC = () => {
                   className="palette-input"
                   value={paletteQuery}
                   onChange={(e) => setPaletteQuery(e.target.value)}
-                  placeholder="Sessiz komut yazın (ses çıkışı olmadan yanıtlanır)..."
+                  placeholder="Sessiz komut, /search <sorgu> veya ara <sorgu> yazın..."
                 />
                 <kbd>Enter</kbd>
               </div>
             </form>
 
             <div className="palette-suggestions">
-              <div className="palette-section-title">Hazır Senaryolar &amp; Hızlı Komutlar</div>
-              {filteredScenarios.map((scenario) => (
-                <button
-                  key={scenario.id}
-                  type="button"
-                  className="palette-item"
-                  onClick={() => void executeTurn(scenario.prompt, true)}
-                >
-                  <div>
-                    <div className="palette-item-title">{scenario.label}</div>
-                    <div className="palette-item-sub">{scenario.prompt}</div>
-                  </div>
-                  <span className="palette-item-badge">{scenario.badge}</span>
-                </button>
-              ))}
+              {paletteMemoryQuery !== null ? (
+                <>
+                  <div className="palette-section-title">Semantik Bellek Araması (memoryd)</div>
+                  <button
+                    type="button"
+                    className="palette-item palette-item--search"
+                    onClick={() => void executeTurn(paletteQuery, true)}
+                  >
+                    <div>
+                      <div className="palette-item-title">Bellekte Ara: “{paletteMemoryQuery}”</div>
+                      <div className="palette-item-sub">
+                        memory.search JSON-RPC çağrısı ile ilk 5 eşleşme kart olarak açılır
+                      </div>
+                    </div>
+                    <span className="palette-item-badge">memory.search</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="palette-section-title">Hazır Senaryolar &amp; Bellek Komutları</div>
+                  <button
+                    type="button"
+                    className="palette-item palette-item--search"
+                    onClick={() => setPaletteQuery('/search sözleşme')}
+                  >
+                    <div>
+                      <div className="palette-item-title">/search &lt;sorgu&gt; veya ara &lt;sorgu&gt;</div>
+                      <div className="palette-item-sub">
+                        Yerel bellekte dosya &amp; içerik araması yap (örn: /search sözleşme, ara pipewire)
+                      </div>
+                    </div>
+                    <span className="palette-item-badge">memory.search</span>
+                  </button>
+                  {filteredScenarios.map((scenario) => (
+                    <button
+                      key={scenario.id}
+                      type="button"
+                      className="palette-item"
+                      onClick={() => void executeTurn(scenario.prompt, true)}
+                    >
+                      <div>
+                        <div className="palette-item-title">{scenario.label}</div>
+                        <div className="palette-item-sub">{scenario.prompt}</div>
+                      </div>
+                      <span className="palette-item-badge">{scenario.badge}</span>
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           </div>
         </div>

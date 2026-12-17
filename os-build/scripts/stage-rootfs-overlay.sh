@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Aether AI OS — Reproducible Rootfs Overlay Staging Script
+# Populates os-build/staging/rootfs/ with compiled Rust daemons, AI-Shell bundle,
+# Niri compositor config, PipeWire AEC config, greetd auto-login, branding, and systemd user units.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OS_BUILD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${OS_BUILD_DIR}/.." && pwd)"
+STAGE_ROOT="${OS_BUILD_DIR}/staging/rootfs"
+PROFILE="${AIOS_BUILD_PROFILE:-auto}"
+
+usage() {
+  cat <<'EOF'
+Usage: stage-rootfs-overlay.sh [--profile auto|release|debug]
+
+Populates os-build/staging/rootfs/ with the target Aether AI OS filesystem overlay.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --profile)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      PROFILE="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "error: unknown argument '$1'" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+case "$PROFILE" in
+  auto|release|debug) ;;
+  *)
+    echo "error: invalid profile '$PROFILE' (expected auto|release|debug)" >&2
+    exit 2
+    ;;
+esac
+
+resolve_binary() {
+  local bin_name="$1"
+  local rel_path="${REPO_ROOT}/target/release/${bin_name}"
+  local dbg_path="${REPO_ROOT}/target/debug/${bin_name}"
+
+  case "$PROFILE" in
+    release)
+      [[ -x "$rel_path" ]] && { printf '%s\n' "$rel_path"; return 0; }
+      ;;
+    debug)
+      [[ -x "$dbg_path" ]] && { printf '%s\n' "$dbg_path"; return 0; }
+      ;;
+    auto)
+      if [[ -x "$rel_path" ]]; then
+        printf '%s\n' "$rel_path"
+        return 0
+      elif [[ -x "$dbg_path" ]]; then
+        printf '%s\n' "$dbg_path"
+        return 0
+      fi
+      ;;
+  esac
+
+  echo "error: compiled binary '$bin_name' not found for profile '$PROFILE'." >&2
+  echo "Build Rust workspace first: (cd ${REPO_ROOT} && cargo build --release)" >&2
+  return 1
+}
+
+SHELL_DIST="${REPO_ROOT}/shell/ai-shell/dist"
+if [[ ! -f "${SHELL_DIST}/index.html" ]]; then
+  echo "error: ai-shell dist bundle not found at '${SHELL_DIST}'." >&2
+  echo "Build it first: (cd ${REPO_ROOT}/shell/ai-shell && npm run build)" >&2
+  exit 1
+fi
+
+NIRI_CFG="${REPO_ROOT}/compositor/niri/config.kdl"
+SURFACE_CTL="${REPO_ROOT}/compositor/scripts/surface-ctl.sh"
+PIPEWIRE_AEC="${OS_BUILD_DIR}/pipewire/99-aios-aec.conf"
+GREETD_CFG="${OS_BUILD_DIR}/greetd/config.toml"
+OS_RELEASE="${OS_BUILD_DIR}/branding/os-release"
+SYSTEMD_DIR="${OS_BUILD_DIR}/systemd"
+
+REQUIRED_FILES=(
+  "$NIRI_CFG"
+  "$SURFACE_CTL"
+  "$PIPEWIRE_AEC"
+  "$GREETD_CFG"
+  "$OS_RELEASE"
+  "${SYSTEMD_DIR}/voiced.service"
+  "${SYSTEMD_DIR}/memoryd.service"
+  "${SYSTEMD_DIR}/os-agentd.service"
+  "${SYSTEMD_DIR}/ai-shell.service"
+)
+
+for req in "${REQUIRED_FILES[@]}"; do
+  if [[ ! -f "$req" ]]; then
+    echo "error: required overlay source file missing: '$req'" >&2
+    exit 1
+  fi
+done
+
+# Start from a clean reproducible staging tree
+rm -rf "${STAGE_ROOT}"
+install -d -m 0755 \
+  "${STAGE_ROOT}/opt/aios/bin" \
+  "${STAGE_ROOT}/opt/aios/shell" \
+  "${STAGE_ROOT}/etc/aios/niri" \
+  "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d" \
+  "${STAGE_ROOT}/etc/greetd" \
+  "${STAGE_ROOT}/usr/lib/systemd/user"
+
+# 1. Compiled Rust daemon binaries
+BINARIES=(voiced memoryd os-agentd aios-bridge)
+declare -A BINARY_SOURCES=()
+for bin in "${BINARIES[@]}"; do
+  src_bin="$(resolve_binary "$bin")"
+  BINARY_SOURCES["$bin"]="$src_bin"
+  install -m 0755 "$src_bin" "${STAGE_ROOT}/opt/aios/bin/${bin}"
+done
+
+# 2. Frontend AI-Shell static bundle (/opt/aios/shell/)
+cp -a "${SHELL_DIST}/." "${STAGE_ROOT}/opt/aios/shell/"
+
+# 3. Compositor & surface control
+install -m 0644 "$NIRI_CFG" "${STAGE_ROOT}/etc/aios/niri/config.kdl"
+install -m 0755 "$SURFACE_CTL" "${STAGE_ROOT}/opt/aios/bin/surface-ctl.sh"
+
+# 4. PipeWire WebRTC AEC configuration
+install -m 0644 "$PIPEWIRE_AEC" "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d/99-aios-aec.conf"
+
+# 5. greetd auto-login & OS branding
+install -m 0644 "$GREETD_CFG" "${STAGE_ROOT}/etc/greetd/config.toml"
+install -m 0644 "$OS_RELEASE" "${STAGE_ROOT}/etc/os-release"
+
+# 6. systemd user service units
+for unit in voiced.service memoryd.service os-agentd.service ai-shell.service; do
+  install -m 0644 "${SYSTEMD_DIR}/${unit}" "${STAGE_ROOT}/usr/lib/systemd/user/${unit}"
+done
+
+# Verification manifest
+format_size() {
+  local target="$1"
+  du -sh "$target" 2>/dev/null | awk '{print $1}'
+}
+
+echo "======================================================================"
+echo " Aether AI OS — Rootfs Overlay Verification Manifest"
+echo " Stage root : ${STAGE_ROOT}"
+echo "======================================================================"
+printf "%-46s %-8s %-10s %s\n" "TARGET PATH" "MODE" "SIZE" "SOURCE"
+printf "%-46s %-8s %-10s %s\n" "-----------" "----" "----" "------"
+
+for bin in "${BINARIES[@]}"; do
+  dst="${STAGE_ROOT}/opt/aios/bin/${bin}"
+  src_rel="${BINARY_SOURCES[$bin]#${REPO_ROOT}/}"
+  printf "%-46s %-8s %-10s %s\n" "/opt/aios/bin/${bin}" "0755" "$(format_size "$dst")" "$src_rel"
+done
+
+printf "%-46s %-8s %-10s %s\n" \
+  "/opt/aios/bin/surface-ctl.sh" "0755" \
+  "$(format_size "${STAGE_ROOT}/opt/aios/bin/surface-ctl.sh")" \
+  "compositor/scripts/surface-ctl.sh"
+
+shell_count="$(find "${STAGE_ROOT}/opt/aios/shell" -type f | wc -l | tr -d ' ')"
+printf "%-46s %-8s %-10s %s\n" \
+  "/opt/aios/shell/ (${shell_count} files)" "dir" \
+  "$(format_size "${STAGE_ROOT}/opt/aios/shell")" \
+  "shell/ai-shell/dist/"
+
+CONFIG_MANIFEST=(
+  "/etc/aios/niri/config.kdl|compositor/niri/config.kdl"
+  "/etc/pipewire/pipewire.conf.d/99-aios-aec.conf|os-build/pipewire/99-aios-aec.conf"
+  "/etc/greetd/config.toml|os-build/greetd/config.toml"
+  "/etc/os-release|os-build/branding/os-release"
+  "/usr/lib/systemd/user/voiced.service|os-build/systemd/voiced.service"
+  "/usr/lib/systemd/user/memoryd.service|os-build/systemd/memoryd.service"
+  "/usr/lib/systemd/user/os-agentd.service|os-build/systemd/os-agentd.service"
+  "/usr/lib/systemd/user/ai-shell.service|os-build/systemd/ai-shell.service"
+)
+
+for entry in "${CONFIG_MANIFEST[@]}"; do
+  target_path="${entry%%|*}"
+  source_rel="${entry#*|}"
+  dst="${STAGE_ROOT}${target_path}"
+  printf "%-46s %-8s %-10s %s\n" "$target_path" "0644" "$(format_size "$dst")" "$source_rel"
+done
+
+echo "----------------------------------------------------------------------"
+echo "Total staged overlay size: $(format_size "${STAGE_ROOT}")"
+echo "Staging verification complete."

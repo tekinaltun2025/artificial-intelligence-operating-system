@@ -3,14 +3,20 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use aios_protocol::{JsonRpcRequest, JsonRpcResponse, SurfaceCommand, SurfaceMode, EmbeddedLayout, uds_rpc_call};
+use aios_protocol::{
+    read_ndjson, uds_rpc_call, write_ndjson, EmbeddedLayout, JsonRpcNotification, JsonRpcRequest,
+    JsonRpcResponse, ProtocolError, SurfaceCommand, SurfaceMode,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::BufReader;
+use tokio::net::{TcpListener, TcpStream, UnixStream};
 use tokio::process::Command;
+use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
-use tokio_tungstenite::accept_hdr_async;
+use tokio_tungstenite::{accept_hdr_async, WebSocketStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{HeaderValue, Response as HttpResponse, StatusCode};
@@ -38,20 +44,31 @@ impl Default for BridgeConfig {
     }
 }
 
+const NOTIFICATION_CHANNEL_CAPACITY: usize = 128;
+
 /// WebSocket JSON-RPC 2.0 bridge routing requests to `os-agentd`, `voiced`, `memoryd`,
 /// and compositor `surface-ctl.sh`.
 #[derive(Debug, Clone)]
 pub struct AiosBridge {
     config: BridgeConfig,
+    notifications_tx: broadcast::Sender<JsonRpcNotification>,
 }
 
 impl AiosBridge {
     pub fn new(config: BridgeConfig) -> Self {
-        Self { config }
+        let (notifications_tx, _) = broadcast::channel(NOTIFICATION_CHANNEL_CAPACITY);
+        Self {
+            config,
+            notifications_tx,
+        }
     }
 
     pub fn config(&self) -> &BridgeConfig {
         &self.config
+    }
+
+    pub fn subscribe_notifications(&self) -> broadcast::Receiver<JsonRpcNotification> {
+        self.notifications_tx.subscribe()
     }
 
     /// Route a single JSON-RPC 2.0 request to the owning UDS daemon or surface handler.
@@ -150,7 +167,13 @@ impl AiosBridge {
         let local_addr = listener.local_addr()?;
         info!(addr = %local_addr, "aios-bridge WebSocket server listening");
 
+        let subscriber_bridge = Arc::clone(&self);
+        let subscriber_guard = AbortOnDrop(tokio::spawn(async move {
+            subscriber_bridge.run_voiced_subscriber().await;
+        }));
+
         let handle = tokio::spawn(async move {
+            let _subscriber_guard = subscriber_guard;
             loop {
                 match listener.accept().await {
                     Ok((stream, peer)) => {
@@ -168,6 +191,56 @@ impl AiosBridge {
         });
 
         Ok((local_addr, handle))
+    }
+
+    async fn run_voiced_subscriber(self: Arc<Self>) {
+        loop {
+            match self.subscribe_voiced_once().await {
+                Ok(()) => {
+                    debug!(
+                        sock = %self.config.voiced_sock.display(),
+                        "voiced notification stream ended; reconnecting in 250ms"
+                    );
+                }
+                Err(err) => {
+                    debug!(
+                        sock = %self.config.voiced_sock.display(),
+                        error = %err,
+                        "voiced notification subscriber error; reconnecting in 250ms"
+                    );
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    async fn subscribe_voiced_once(&self) -> Result<(), String> {
+        let mut stream = UnixStream::connect(&self.config.voiced_sock)
+            .await
+            .map_err(|e| format!("connect failed: {e}"))?;
+        let req = JsonRpcRequest::new("voice.subscribe", json!({}));
+        write_ndjson(&mut stream, &req)
+            .await
+            .map_err(|e| format!("write voice.subscribe failed: {e}"))?;
+
+        let mut reader = BufReader::new(stream);
+        let resp = read_ndjson::<JsonRpcResponse, _>(&mut reader)
+            .await
+            .map_err(|e| format!("read voice.subscribe ack failed: {e}"))?
+            .ok_or_else(|| ProtocolError::ConnectionClosed.to_string())?;
+
+        if let Some(err) = resp.error {
+            return Err(format!("voice.subscribe RPC error {}: {}", err.code, err.message));
+        }
+
+        while let Some(notification) = read_ndjson::<JsonRpcNotification, _>(&mut reader)
+            .await
+            .map_err(|e| format!("read notification failed: {e}"))?
+        {
+            let _ = self.notifications_tx.send(notification);
+        }
+
+        Ok(())
     }
 
     async fn serve_ws_connection(self: Arc<Self>, stream: TcpStream, peer: SocketAddr) {
@@ -193,8 +266,58 @@ impl AiosBridge {
             }
         };
 
+        self.handle_ws_connection(ws_stream, peer).await;
+    }
+
+    async fn handle_ws_connection(
+        self: Arc<Self>,
+        ws_stream: WebSocketStream<TcpStream>,
+        peer: SocketAddr,
+    ) {
         debug!(peer = %peer, "WebSocket client connected");
         let (mut write, mut read) = ws_stream.split();
+        let mut notif_rx = self.subscribe_notifications();
+        let (out_tx, mut out_rx) = mpsc::channel::<Message>(128);
+
+        let writer_handle = tokio::spawn(async move {
+            let mut notif_open = true;
+            loop {
+                tokio::select! {
+                    maybe_msg = out_rx.recv() => {
+                        let Some(msg) = maybe_msg else {
+                            break;
+                        };
+                        if let Err(err) = write.send(msg).await {
+                            debug!(peer = %peer, error = %err, "WebSocket write error");
+                            break;
+                        }
+                    }
+                    notif_res = notif_rx.recv(), if notif_open => {
+                        match notif_res {
+                            Ok(notification) => {
+                                match serde_json::to_string(&notification) {
+                                    Ok(payload) => {
+                                        if let Err(err) = write.send(Message::text(payload)).await {
+                                            debug!(peer = %peer, error = %err, "WebSocket notification write error");
+                                            break;
+                                        }
+                                    }
+                                    Err(err) => {
+                                        warn!(error = %err, "failed to serialize JsonRpcNotification");
+                                    }
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                                warn!(peer = %peer, skipped, "WebSocket client lagged behind notifications");
+                            }
+                            Err(broadcast::error::RecvError::Closed) => {
+                                notif_open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        });
 
         while let Some(frame) = read.next().await {
             let msg = match frame {
@@ -225,14 +348,12 @@ impl AiosBridge {
                         }
                     };
 
-                    if let Err(err) = write.send(Message::text(payload)).await {
-                        debug!(peer = %peer, error = %err, "WebSocket write error");
+                    if out_tx.send(Message::text(payload)).await.is_err() {
                         break;
                     }
                 }
                 Message::Ping(payload) => {
-                    if let Err(err) = write.send(Message::Pong(payload)).await {
-                        debug!(peer = %peer, error = %err, "WebSocket pong write error");
+                    if out_tx.send(Message::Pong(payload)).await.is_err() {
                         break;
                     }
                 }
@@ -241,7 +362,17 @@ impl AiosBridge {
             }
         }
 
+        drop(out_tx);
+        let _ = writer_handle.await;
         debug!(peer = %peer, "WebSocket client disconnected");
+    }
+}
+
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -326,7 +457,56 @@ mod tests {
     use os_agentd::{AgentDaemon, MockOsToolBridge};
     use tempfile::tempdir;
     use tokio_tungstenite::connect_async;
-    use voiced::VoiceDaemon;
+    use voiced::{MockAudioCapture, MockStreamingTtsEngine, MockSttEngine, VoiceDaemon};
+
+    async fn read_next_ws_response(
+        ws_read: &mut futures_util::stream::SplitStream<
+            tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+        >,
+        notifications: &mut Vec<JsonRpcNotification>,
+    ) -> JsonRpcResponse {
+        loop {
+            let frame = ws_read
+                .next()
+                .await
+                .expect("ws stream should stay open")
+                .expect("valid ws frame");
+            let text = frame.into_text().expect("response frame should be text");
+            let val: Value = serde_json::from_str(&text).expect("valid JSON-RPC frame");
+            if val.get("id").is_some() {
+                return serde_json::from_value::<JsonRpcResponse>(val)
+                    .expect("parse JsonRpcResponse");
+            }
+            let notif = serde_json::from_value::<JsonRpcNotification>(val)
+                .expect("parse JsonRpcNotification");
+            notifications.push(notif);
+        }
+    }
+
+    async fn ws_rpc_call_collecting(
+        ws_write: &mut futures_util::stream::SplitSink<
+            tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+            Message,
+        >,
+        ws_read: &mut futures_util::stream::SplitStream<
+            tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+        >,
+        req: &JsonRpcRequest,
+        notifications: &mut Vec<JsonRpcNotification>,
+    ) -> JsonRpcResponse {
+        let raw = serde_json::to_string(req).expect("serialize request");
+        ws_write
+            .send(Message::text(raw))
+            .await
+            .expect("send ws text frame");
+        read_next_ws_response(ws_read, notifications).await
+    }
 
     async fn ws_rpc_call(
         ws_write: &mut futures_util::stream::SplitSink<
@@ -342,18 +522,8 @@ mod tests {
         >,
         req: &JsonRpcRequest,
     ) -> JsonRpcResponse {
-        let raw = serde_json::to_string(req).expect("serialize request");
-        ws_write
-            .send(Message::text(raw))
-            .await
-            .expect("send ws text frame");
-        let frame = ws_read
-            .next()
-            .await
-            .expect("ws stream should stay open")
-            .expect("valid ws frame");
-        let text = frame.into_text().expect("response frame should be text");
-        serde_json::from_str::<JsonRpcResponse>(&text).expect("parse JsonRpcResponse")
+        let mut ignored_notifications = Vec::new();
+        ws_rpc_call_collecting(ws_write, ws_read, req, &mut ignored_notifications).await
     }
 
     #[tokio::test]
@@ -487,13 +657,9 @@ mod tests {
             .send(Message::text("{not valid json"))
             .await
             .expect("send malformed frame");
-        let parse_err_frame = ws_read
-            .next()
-            .await
-            .expect("socket must remain open after -32700")
-            .expect("valid text frame");
-        let parse_err_resp: JsonRpcResponse =
-            serde_json::from_str(&parse_err_frame.into_text().unwrap()).unwrap();
+        let mut ignored_notifications = Vec::new();
+        let parse_err_resp =
+            read_next_ws_response(&mut ws_read, &mut ignored_notifications).await;
         assert_eq!(parse_err_resp.error.as_ref().unwrap().code, -32700);
 
         // Confirm socket still works after malformed JSON error
@@ -530,5 +696,121 @@ mod tests {
         let err = resp.error.expect("expected -32000 error");
         assert_eq!(err.code, -32000);
         assert!(err.message.contains("os-agentd"));
+    }
+
+    #[tokio::test]
+    async fn live_websocket_receives_pushed_voice_notifications_on_barge_in() {
+        let dir = tempdir().expect("tempdir");
+        let voiced_sock = dir.path().join("voiced.sock");
+
+        let voice_daemon = Arc::new(VoiceDaemon::new(
+            Arc::new(MockAudioCapture::default()),
+            Arc::new(MockSttEngine::default()),
+            Arc::new(MockStreamingTtsEngine::new(Duration::from_millis(80))),
+        ));
+        let voice_srv = Arc::clone(&voice_daemon)
+            .serve_uds(voiced_sock.clone())
+            .await
+            .expect("start voiced");
+
+        let bridge = Arc::new(AiosBridge::new(BridgeConfig {
+            bind_addr: "127.0.0.1:0".to_string(),
+            agent_sock: dir.path().join("unused-agent.sock"),
+            voiced_sock: voiced_sock.clone(),
+            memory_sock: dir.path().join("unused-memory.sock"),
+            surface_ctl_script: None,
+        }));
+        let (addr, bridge_srv) = Arc::clone(&bridge).serve_ws().await.expect("start bridge");
+
+        let ws_url = format!("ws://127.0.0.1:{}/rpc", addr.port());
+        let (ws_stream, _) = connect_async(&ws_url)
+            .await
+            .expect("connect WebSocket client to /rpc");
+        let (mut ws_write, mut ws_read) = ws_stream.split();
+
+        // Wait deterministically until the bridge's background `voice.subscribe` stream is active.
+        let mut warmup_notifications = Vec::new();
+        let mut subscribed = false;
+        for _ in 0..40 {
+            let probe_req = JsonRpcRequest::new("voice.set_wake_word", json!({ "enabled": true }));
+            let probe_resp = ws_rpc_call_collecting(
+                &mut ws_write,
+                &mut ws_read,
+                &probe_req,
+                &mut warmup_notifications,
+            )
+            .await;
+            assert!(probe_resp.error.is_none());
+            if let Ok(Some(Ok(frame))) =
+                tokio::time::timeout(Duration::from_millis(25), ws_read.next()).await
+            {
+                let notif: JsonRpcNotification =
+                    serde_json::from_str(&frame.into_text().unwrap()).expect("notification JSON");
+                warmup_notifications.push(notif);
+            }
+            if !warmup_notifications.is_empty() {
+                subscribed = true;
+                break;
+            }
+        }
+        assert!(subscribed, "bridge failed to establish voice.subscribe stream in time");
+
+        let mut notifications = Vec::new();
+
+        let speak_req = JsonRpcRequest::new(
+            "voice.speak",
+            json!({ "text": "bir iki üç dört beş altı yedi sekiz dokuz on" }),
+        );
+        let speak_resp =
+            ws_rpc_call_collecting(&mut ws_write, &mut ws_read, &speak_req, &mut notifications)
+                .await;
+        assert!(speak_resp.error.is_none(), "speak error: {:?}", speak_resp.error);
+        assert_eq!(speak_resp.result.unwrap()["speaking"], true);
+
+        let barge_req =
+            JsonRpcRequest::new("voice.barge_in", json!({ "reason": "user_speech_vad" }));
+        let barge_resp =
+            ws_rpc_call_collecting(&mut ws_write, &mut ws_read, &barge_req, &mut notifications)
+                .await;
+        assert!(barge_resp.error.is_none(), "barge_in error: {:?}", barge_resp.error);
+        assert_eq!(barge_resp.result.unwrap()["interrupted"], true);
+
+        let has_required_notifications = |items: &[JsonRpcNotification]| {
+            let saw_speaking = items.iter().any(|n| {
+                n.method == "voice.state_changed" && n.params["state"] == "speaking"
+            });
+            let saw_interrupted = items.iter().any(|n| {
+                n.method == "voice.tts_interrupted"
+                    && n.params["reason"] == "user_speech_vad"
+                    && n.params["elapsed_ms"].is_u64()
+            });
+            let saw_listening = items.iter().any(|n| {
+                n.method == "voice.state_changed" && n.params["state"] == "listening"
+            });
+            saw_speaking && saw_interrupted && saw_listening
+        };
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !has_required_notifications(&notifications) {
+                let frame = ws_read
+                    .next()
+                    .await
+                    .expect("ws stream should stay open")
+                    .expect("valid ws frame");
+                let text = frame.into_text().expect("notification frame should be text");
+                let notif: JsonRpcNotification =
+                    serde_json::from_str(&text).expect("parse JsonRpcNotification");
+                assert_eq!(notif.jsonrpc, "2.0");
+                notifications.push(notif);
+            }
+        })
+        .await
+        .expect("timed out waiting for pushed voice notifications on WebSocket");
+
+        assert!(has_required_notifications(&notifications));
+
+        let _ = ws_write.close().await;
+        bridge_srv.abort();
+        voice_srv.abort();
     }
 }

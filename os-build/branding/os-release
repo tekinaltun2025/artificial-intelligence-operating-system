@@ -1,0 +1,9 @@
+NAME="Aether AI OS"
+VERSION="0.1"
+ID=aether-aios
+VERSION_ID="0.1"
+PRETTY_NAME="Aether AI-Native Laptop OS 0.1"
+ANSI_COLOR="38;2;56;189;248"
+HOME_URL="https://aether-aios.local/"
+SUPPORT_URL="https://aether-aios.local/support"
+BUG_REPORT_URL="https://aether-aios.local/issues"

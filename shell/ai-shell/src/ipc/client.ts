@@ -8,7 +8,10 @@ import type {
   JsonRpcNotification,
   JsonRpcRequest,
   JsonRpcResponse,
+  MemorySearchHit,
+  MemorySearchResponse,
   SurfaceCommand,
+  VoiceStateNotificationParams,
 } from '../types/protocol';
 
 export type ConnectionMode = 'connecting' | 'live' | 'demo';
@@ -216,6 +219,21 @@ export class AiosIpcClient {
     await this.call('voice.barge_in', { reason: 'user_interrupt' });
   }
 
+  async getVoiceState(): Promise<VoiceStateNotificationParams> {
+    return this.call<VoiceStateNotificationParams>('voice.get_state', {});
+  }
+
+  async searchMemory(query: string, limit = 5): Promise<MemorySearchHit[]> {
+    const result = await this.call<MemorySearchResponse | MemorySearchHit[]>('memory.search', {
+      query,
+      limit,
+    });
+    if (Array.isArray(result)) {
+      return result.slice(0, limit);
+    }
+    return (result?.hits ?? []).slice(0, limit);
+  }
+
   private setMode(next: ConnectionMode): void {
     this.mode = next;
     for (const listener of this.connectionListeners) {
@@ -340,9 +358,88 @@ export class AiosIpcClient {
           Boolean(params.silent_mode),
         );
 
+      case 'memory.search':
+        return this.buildDemoMemorySearch(
+          String(params.query ?? ''),
+          typeof params.limit === 'number' ? params.limit : 5,
+        );
+
       default:
         return { ok: true };
     }
+  }
+
+  private buildDemoMemorySearch(query: string, limit: number): MemorySearchResponse {
+    const normalized = query.trim().toLocaleLowerCase('tr-TR');
+    const tokens = normalized.split(/\s+/).filter((t) => t.length > 0 && t !== '*');
+
+    const corpus: MemorySearchHit[] = [
+      {
+        id: 'mem-contract-pdf',
+        path: '/home/user/Documents/Tedarik_Sozlesmesi_2026.pdf',
+        title: 'Tedarik Sözleşmesi 2026',
+        snippet:
+          'Madde 8.2: 30 gün önceden bildirim yapılmazsa kalan yıllık bedelin %18 oranında tek taraflı fesih cezası uygulanır.',
+        score: 0.96,
+      },
+      {
+        id: 'mem-contract-notes',
+        path: '/home/user/Notes/Tedarik_Risk_Ozeti.md',
+        title: 'Tedarik Risk Özeti & Hukuk Notları',
+        snippet:
+          'Alt yüklenici erişim loglarının 36 ay boyunca AB bölgesinde saklanması ve denetime açık tutulması gerekiyor.',
+        score: 0.91,
+      },
+      {
+        id: 'mem-pipewire-aec',
+        path: '/etc/pipewire/pipewire.conf.d/99-aios-aec.conf',
+        title: 'PipeWire WebRTC AEC Yapılandırması',
+        snippet:
+          'aios_mic_clean ve aios_speaker_ref düğümleri ile hoparlörden çıkan TTS sesinin Silero VAD ve STT motoruna sızması engellenir.',
+        score: 0.87,
+      },
+      {
+        id: 'mem-aios-arch',
+        path: '/home/user/Projects/ai-native-os/docs/architecture.md',
+        title: 'Aether AI OS Mimari Tasarım Belgesi',
+        snippet:
+          'Niri Wayland compositor, wlr-layer-shell tabanlı ai-shell, os-agentd politika katmanı ve memoryd hibrit FTS5/vektör arama servisi.',
+        score: 0.84,
+      },
+      {
+        id: 'mem-q4-budget',
+        path: '/home/user/Documents/Q4_Butce_Plani_2026.md',
+        title: 'Q4 Bütçe Planı ve Altyapı Giderleri',
+        snippet:
+          'Donanım, bulut yedekleme ve yıllık yazılım lisans yenileme kalemleri toplamı %12 optimizasyon hedefiyle güncellendi.',
+        score: 0.79,
+      },
+      {
+        id: 'mem-backup-readme',
+        path: '/home/user/Archive/2024-backups/README.txt',
+        title: '2024 Yedek Arşivi Manifestosu',
+        snippet:
+          'Eski çalışma alanı anlık görüntüleri (142 dosya, 3.8 GB). Kalıcı silme işlemleri Tier 2 imza onayı gerektirir.',
+        score: 0.74,
+      },
+    ];
+
+    const scored = corpus
+      .map((hit) => {
+        if (tokens.length === 0) {
+          return { hit, matchScore: hit.score };
+        }
+        const hay = `${hit.title} ${hit.path} ${hit.snippet}`.toLocaleLowerCase('tr-TR');
+        const matched = tokens.filter((tok) => hay.includes(tok)).length;
+        if (matched === 0) return null;
+        return { hit, matchScore: hit.score + matched };
+      })
+      .filter((entry): entry is { hit: MemorySearchHit; matchScore: number } => entry !== null)
+      .sort((a, b) => b.matchScore - a.matchScore)
+      .slice(0, Math.max(1, limit))
+      .map((entry) => entry.hit);
+
+    return { hits: scored };
   }
 
   private buildDemoTurnResponse(utterance: string, silentMode: boolean): AgentResponse {

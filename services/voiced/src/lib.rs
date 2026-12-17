@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use aios_protocol::{read_ndjson, write_ndjson, JsonRpcRequest, JsonRpcResponse, VoiceEvent, VoiceState};
+use aios_protocol::{
+    read_ndjson, write_ndjson, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, VoiceEvent,
+    VoiceState,
+};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -672,6 +675,29 @@ impl VoiceDaemon {
         }
     }
 
+    async fn stream_voice_events(&self, req_id: String, stream: &mut UnixStream) {
+        let mut rx = self.subscribe_events();
+        let resp = JsonRpcResponse::ok(req_id, json!({ "subscribed": true }));
+        if write_ndjson(stream, &resp).await.is_err() {
+            return;
+        }
+
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    let notification = voice_event_to_notification(event);
+                    if write_ndjson(stream, &notification).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    warn!(skipped, "voice.subscribe client lagged behind broadcast events");
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    }
+
     async fn serve_connection(self: Arc<Self>, stream: UnixStream) {
         let mut reader = BufReader::new(stream);
 
@@ -689,6 +715,10 @@ impl VoiceDaemon {
                             break;
                         }
                         continue;
+                    }
+                    if req.method == "voice.subscribe" {
+                        self.stream_voice_events(req.id, reader.get_mut()).await;
+                        break;
                     }
                     let resp = self.handle_rpc(req).await;
                     if write_ndjson(reader.get_mut(), &resp).await.is_err() {
@@ -741,6 +771,36 @@ impl VoiceDaemon {
         });
 
         Ok(handle)
+    }
+}
+
+fn voice_event_to_notification(event: VoiceEvent) -> JsonRpcNotification {
+    match event {
+        VoiceEvent::StateChanged {
+            state,
+            wake_word_enabled,
+            battery_percent,
+        } => JsonRpcNotification::new(
+            "voice.state_changed",
+            json!({
+                "state": state,
+                "wake_word_enabled": wake_word_enabled,
+                "battery_percent": battery_percent,
+            }),
+        ),
+        VoiceEvent::TranscriptPartial { text } => {
+            JsonRpcNotification::new("voice.transcript_partial", json!({ "text": text }))
+        }
+        VoiceEvent::TranscriptFinal { text } => {
+            JsonRpcNotification::new("voice.transcript_final", json!({ "text": text }))
+        }
+        VoiceEvent::TtsInterrupted { reason, elapsed_ms } => JsonRpcNotification::new(
+            "voice.tts_interrupted",
+            json!({
+                "reason": reason,
+                "elapsed_ms": elapsed_ms,
+            }),
+        ),
     }
 }
 
@@ -1038,5 +1098,81 @@ mod tests {
             }
         }
         assert!(saw_interrupted);
+    }
+
+    #[tokio::test]
+    async fn uds_voice_subscribe_streams_live_notifications() {
+        let dir = tempdir().unwrap();
+        let sock = dir.path().join("voiced-subscribe.sock");
+
+        let daemon = Arc::new(VoiceDaemon::new(
+            Arc::new(MockAudioCapture::default()),
+            Arc::new(MockSttEngine::default()),
+            Arc::new(MockStreamingTtsEngine::new(Duration::from_millis(80))),
+        ));
+        let server = Arc::clone(&daemon).serve_uds(sock.clone()).await.unwrap();
+
+        let mut sub_stream = UnixStream::connect(&sock).await.expect("connect subscribe socket");
+        let sub_req = JsonRpcRequest::new("voice.subscribe", json!({}));
+        write_ndjson(&mut sub_stream, &sub_req)
+            .await
+            .expect("send voice.subscribe");
+
+        let mut sub_reader = BufReader::new(sub_stream);
+        let sub_resp = read_ndjson::<JsonRpcResponse, _>(&mut sub_reader)
+            .await
+            .expect("read subscribe response")
+            .expect("subscribe response frame");
+        assert_eq!(sub_resp.id, sub_req.id);
+        assert!(sub_resp.error.is_none());
+        assert_eq!(sub_resp.result.unwrap()["subscribed"], true);
+
+        let speak_resp = uds_rpc_call(
+            &sock,
+            &JsonRpcRequest::new(
+                "voice.speak",
+                json!({ "text": "bir iki üç dört beş altı yedi sekiz" }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(speak_resp.result.unwrap()["speaking"], true);
+
+        let barge_resp = uds_rpc_call(
+            &sock,
+            &JsonRpcRequest::new("voice.barge_in", json!({ "reason": "user_barge_in" })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(barge_resp.result.unwrap()["interrupted"], true);
+
+        let mut notifications = Vec::new();
+        for _ in 0..3 {
+            let notif = tokio::time::timeout(
+                Duration::from_secs(2),
+                read_ndjson::<JsonRpcNotification, _>(&mut sub_reader),
+            )
+            .await
+            .expect("timed out waiting for voice notification")
+            .expect("valid notification NDJSON")
+            .expect("notification frame present");
+            assert_eq!(notif.jsonrpc, "2.0");
+            notifications.push(notif);
+        }
+
+        assert!(notifications.iter().any(|n| {
+            n.method == "voice.state_changed" && n.params["state"] == "speaking"
+        }));
+        assert!(notifications.iter().any(|n| {
+            n.method == "voice.tts_interrupted"
+                && n.params["reason"] == "user_barge_in"
+                && n.params["elapsed_ms"].is_u64()
+        }));
+        assert!(notifications.iter().any(|n| {
+            n.method == "voice.state_changed" && n.params["state"] == "listening"
+        }));
+
+        drop(sub_reader);
+        server.abort();
     }
 }

@@ -2,6 +2,7 @@
 //! system tool bridge, and JSON-RPC 2.0 UDS server.
 
 pub mod llm;
+pub mod surface;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -10,7 +11,8 @@ use aios_policy::PolicyEngine;
 use aios_protocol::{
     AgentResponse, AgentTurnRequest, ApprovalToken, Card, CardAction, CardItem, CardSeverity,
     CardType, EmbeddedLayout, EmbeddedSurface, JsonRpcRequest, JsonRpcResponse, MemorySearchHit,
-    MemorySearchQuery, RiskTier, SurfaceMode, read_ndjson, uds_rpc_call, write_ndjson,
+    MemorySearchQuery, RiskTier, SurfaceCommand, SurfaceMode, read_ndjson, uds_rpc_call,
+    write_ndjson,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -306,6 +308,7 @@ pub struct AgentDaemon {
     tools: Arc<dyn OsToolBridge>,
     memory_socket: Option<PathBuf>,
     llm_router: Option<Arc<llm::HybridLlmRouter>>,
+    surface_controller: Option<surface::NiriSurfaceController>,
 }
 
 impl AgentDaemon {
@@ -319,12 +322,22 @@ impl AgentDaemon {
             tools,
             memory_socket,
             llm_router: None,
+            surface_controller: None,
         }
     }
 
     /// Attach a [`llm::HybridLlmRouter`] for general/unmatched open-ended turns.
     pub fn with_llm_router(mut self, router: Arc<llm::HybridLlmRouter>) -> Self {
         self.llm_router = Some(router);
+        self
+    }
+
+    /// Attach a [`surface::NiriSurfaceController`] for live Wayland compositor IPC.
+    pub fn with_surface_controller(
+        mut self,
+        controller: surface::NiriSurfaceController,
+    ) -> Self {
+        self.surface_controller = Some(controller);
         self
     }
 
@@ -342,6 +355,9 @@ impl AgentDaemon {
         }
         if is_document_intent(&norm) {
             return self.handle_document_turn(turn_id, &req).await;
+        }
+        if let Some(intent) = detect_surface_intent(&norm) {
+            return self.handle_surface_turn(turn_id, &req, intent).await;
         }
         if is_volume_intent(&norm) {
             return self.handle_volume_turn(turn_id, &req, &norm).await;
@@ -669,6 +685,109 @@ impl AgentDaemon {
                 actions: Vec::new(),
             }],
             embedded_surface: None,
+        }
+    }
+
+    async fn handle_surface_turn(
+        &self,
+        turn_id: String,
+        req: &AgentTurnRequest,
+        intent: SurfaceIntent,
+    ) -> AgentResponse {
+        let (action, target) = match intent {
+            SurfaceIntent::Immersive => ("surface.arrange", "immersive"),
+            SurfaceIntent::Ambient => ("surface.arrange", "ambient"),
+            SurfaceIntent::CloseApp => ("surface.close", "active"),
+        };
+
+        let decision = self
+            .policy
+            .evaluate(action, target, req.approval_token.as_ref());
+        if !decision.allowed {
+            return denied_card_response(
+                turn_id,
+                req.silent_mode,
+                action,
+                target,
+                decision.reason,
+            );
+        }
+
+        if let Some(ref controller) = self.surface_controller {
+            let cmd = match intent {
+                SurfaceIntent::Immersive => SurfaceCommand::SetMode {
+                    mode: SurfaceMode::Immersive,
+                },
+                SurfaceIntent::Ambient => SurfaceCommand::SetMode {
+                    mode: SurfaceMode::Ambient,
+                },
+                SurfaceIntent::CloseApp => SurfaceCommand::CloseEmbedded {
+                    app_id: "active".to_string(),
+                },
+            };
+            if let Err(err) = controller.send_surface_command(&cmd).await {
+                warn!(error = %err, "Niri surface IPC command failed");
+            }
+            if matches!(intent, SurfaceIntent::CloseApp)
+                && let Err(err) = controller
+                    .send_surface_command(&SurfaceCommand::SetMode {
+                        mode: SurfaceMode::Ambient,
+                    })
+                    .await
+            {
+                warn!(error = %err, "Niri surface ambient reset command failed");
+            }
+        }
+
+        match intent {
+            SurfaceIntent::Immersive => AgentResponse {
+                turn_id,
+                surface_mode: SurfaceMode::Immersive,
+                spoken_text: spoken(req.silent_mode, "Tam ekran moduna geçildi."),
+                cards: vec![Card {
+                    id: format!("card_{}", Uuid::new_v4()),
+                    card_type: CardType::EmbeddedSurface,
+                    title: "Tam Ekran Modu".to_string(),
+                    subtitle: Some("Immersive".to_string()),
+                    body: Some("Etkin yüzey tam ekran moduna geçirildi.".to_string()),
+                    status: Some("ok".to_string()),
+                    items: Vec::new(),
+                    actions: Vec::new(),
+                }],
+                embedded_surface: None,
+            },
+            SurfaceIntent::Ambient => AgentResponse {
+                turn_id,
+                surface_mode: SurfaceMode::Ambient,
+                spoken_text: spoken(req.silent_mode, "Normal ekran moduna dönüldü."),
+                cards: vec![Card {
+                    id: format!("card_{}", Uuid::new_v4()),
+                    card_type: CardType::Summary,
+                    title: "Normal Ekran".to_string(),
+                    subtitle: Some("Ambient".to_string()),
+                    body: Some("Ortam görünümüne geri dönüldü.".to_string()),
+                    status: Some("ok".to_string()),
+                    items: Vec::new(),
+                    actions: Vec::new(),
+                }],
+                embedded_surface: None,
+            },
+            SurfaceIntent::CloseApp => AgentResponse {
+                turn_id,
+                surface_mode: SurfaceMode::Ambient,
+                spoken_text: spoken(req.silent_mode, "Uygulama kapatıldı."),
+                cards: vec![Card {
+                    id: format!("card_{}", Uuid::new_v4()),
+                    card_type: CardType::Summary,
+                    title: "Uygulama Kapatıldı".to_string(),
+                    subtitle: Some("Ambient".to_string()),
+                    body: Some("Gömülü uygulama kapatıldı ve normal ekrana dönüldü.".to_string()),
+                    status: Some("ok".to_string()),
+                    items: Vec::new(),
+                    actions: Vec::new(),
+                }],
+                embedded_surface: None,
+            },
         }
     }
 
@@ -1232,6 +1351,29 @@ fn is_document_intent(norm: &str) -> bool {
         || norm.contains("belge")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceIntent {
+    Immersive,
+    Ambient,
+    CloseApp,
+}
+
+fn detect_surface_intent(norm: &str) -> Option<SurfaceIntent> {
+    if norm.contains("uygulamayı kapat")
+        || norm.contains("uygulamayi kapat")
+        || norm.contains("close app")
+    {
+        return Some(SurfaceIntent::CloseApp);
+    }
+    if norm.contains("normal ekran") || contains_word(norm, "ambient") {
+        return Some(SurfaceIntent::Ambient);
+    }
+    if norm.contains("tam ekran") || contains_word(norm, "immersive") {
+        return Some(SurfaceIntent::Immersive);
+    }
+    None
+}
+
 fn is_volume_intent(norm: &str) -> bool {
     contains_word(norm, "ses")
         || norm.contains("sesi")
@@ -1732,5 +1874,63 @@ mod tests {
         assert_eq!(tools.snapshot().deleted_files, vec!["/tmp/cache.bin"]);
 
         handle.abort();
+    }
+
+    #[tokio::test]
+    async fn tier0_surface_mode_and_close_transitions() {
+        let (daemon, _, _) = test_daemon(None, None);
+
+        let immersive = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "tam ekran".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(immersive.surface_mode, SurfaceMode::Immersive);
+        assert_eq!(immersive.cards[0].card_type, CardType::EmbeddedSurface);
+        assert!(!immersive.spoken_text.is_empty());
+
+        let ambient = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "normal ekrana dön".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(ambient.surface_mode, SurfaceMode::Ambient);
+        assert_eq!(ambient.cards[0].card_type, CardType::Summary);
+        assert!(!ambient.spoken_text.is_empty());
+
+        let immersive_en = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "switch to immersive".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(immersive_en.surface_mode, SurfaceMode::Immersive);
+        assert_eq!(immersive_en.cards[0].card_type, CardType::EmbeddedSurface);
+
+        let close_tr = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "uygulamayı kapat".to_string(),
+                silent_mode: false,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(close_tr.surface_mode, SurfaceMode::Ambient);
+        assert_eq!(close_tr.cards[0].card_type, CardType::Summary);
+
+        let close_en = daemon
+            .handle_turn(AgentTurnRequest {
+                utterance: "close app".to_string(),
+                silent_mode: true,
+                approval_token: None,
+            })
+            .await;
+        assert_eq!(close_en.surface_mode, SurfaceMode::Ambient);
+        assert_eq!(close_en.cards[0].card_type, CardType::Summary);
+        assert_eq!(close_en.spoken_text, "");
     }
 }
