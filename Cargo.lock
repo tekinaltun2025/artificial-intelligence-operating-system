@@ -3,6 +3,35 @@
 version = 4
 
 [[package]]
+name = "aether-compositor"
+version = "0.1.0"
+dependencies = [
+ "aios-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "aetherctl"
+version = "0.1.0"
+dependencies = [
+ "aios-policy",
+ "aios-protocol",
+ "memoryd",
+ "os-agentd",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "voiced",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

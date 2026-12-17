@@ -1,0 +1,17 @@
+[Unit]
+Description=Aether AI OS Wayland Surface Compositor (aether-compositor)
+Documentation=https://aios.local/docs/architecture
+After=dbus.service pipewire.service
+Before=ai-shell.service os-agentd.service
+
+[Service]
+Type=simple
+Environment=AIOS_RUN_DIR=%t/aios
+Environment=AIOS_COMPOSITOR_SOCK=%t/aios/compositor.sock
+ExecStartPre=/bin/mkdir -p %t/aios
+ExecStart=/opt/aios/bin/aether-compositor --socket %t/aios/compositor.sock
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

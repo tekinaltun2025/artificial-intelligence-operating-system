@@ -415,9 +415,68 @@ kbd {
 }
 
 .ambient-tagline {
-  margin: 8px 0 22px;
+  margin: 8px 0 14px;
   font-size: 14px;
   color: var(--text-muted);
+}
+
+/* Liquid Glass Quick MCP Action Chips strip */
+.quick-mcp-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.quick-mcp-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-surface-pill);
+  border: 1px solid var(--glass-rim-border-adaptive);
+  backdrop-filter: var(--glass-blur-pill);
+  -webkit-backdrop-filter: var(--glass-blur-pill);
+  box-shadow: var(--glass-specular-pill);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.quick-mcp-chip:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent-cyan) 56%, rgba(255, 255, 255, 0.28));
+  background: color-mix(in srgb, var(--glass-tint-strong) 76%, var(--accent-cyan) 24%);
+}
+
+.quick-mcp-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent-cyan) 70%, transparent);
+  flex-shrink: 0;
+}
+
+.quick-mcp-label {
+  letter-spacing: 0.01em;
+}
+
+.quick-mcp-tier {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  color: #bae6fd;
 }
 
 .demo-scenarios-grid {
@@ -1894,6 +1953,11 @@ kbd {
   color: #fde68a;
 }
 
+.mcp-tier-tag {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .onboarding-feedback {
   padding: 10px 12px;
   border-radius: var(--radius-inner-item);
@@ -2121,6 +2185,7 @@ kbd {
 /* Keyboard focus visibility */
 .ambient-reset-btn:focus-visible,
 .telemetry-icon-btn:focus-visible,
+.quick-mcp-chip:focus-visible,
 .scenario-chip:focus-visible,
 .card-action-btn:focus-visible,
 .surface-ctrl-btn:focus-visible,
@@ -2147,6 +2212,7 @@ kbd {
   .conn-indicator,
   .telemetry-chip,
   .telemetry-icon-btn,
+  .quick-mcp-chip,
   .ambient-reset-btn,
   .live-push-pill,
   .status-toast,
@@ -2170,6 +2236,7 @@ kbd {
   .conn-indicator,
   .telemetry-chip,
   .telemetry-icon-btn,
+  .quick-mcp-chip,
   .ambient-reset-btn,
   .live-push-pill,
   .status-toast,
@@ -2197,6 +2264,7 @@ kbd {
 .ai-shell-root.power-save .conn-indicator,
 .ai-shell-root.power-save .telemetry-chip,
 .ai-shell-root.power-save .telemetry-icon-btn,
+.ai-shell-root.power-save .quick-mcp-chip,
 .ai-shell-root.power-save .ambient-reset-btn,
 .ai-shell-root.power-save .live-push-pill,
 .ai-shell-root.power-save .status-toast,
@@ -2211,6 +2279,7 @@ kbd {
 .ai-shell-root.power-save .conn-indicator,
 .ai-shell-root.power-save .telemetry-chip,
 .ai-shell-root.power-save .telemetry-icon-btn,
+.ai-shell-root.power-save .quick-mcp-chip,
 .ai-shell-root.power-save .ambient-reset-btn,
 .ai-shell-root.power-save .live-push-pill,
 .ai-shell-root.power-save .status-toast,
@@ -2254,6 +2323,7 @@ kbd {
   .live-push-pill,
   .voice-pill-glass,
   .ptt-orb,
+  .quick-mcp-chip,
   .scenario-chip,
   .card-action-btn,
   .surface-ctrl-btn,

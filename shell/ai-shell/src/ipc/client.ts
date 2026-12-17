@@ -9,6 +9,7 @@ import type {
   JsonRpcNotification,
   JsonRpcRequest,
   JsonRpcResponse,
+  McpToolDef,
   MemorySearchHit,
   MemorySearchResponse,
   SurfaceCommand,
@@ -28,6 +29,29 @@ export interface DemoScenarioMeta {
   prompt: string;
   badge: string;
 }
+
+export const DEFAULT_MCP_TOOLS: McpToolDef[] = [
+  {
+    name: 'flatpak.list_apps',
+    description: 'List installed Flatpak desktop applications',
+    risk_tier: 0,
+  },
+  {
+    name: 'flatpak.install_app',
+    description: 'Install a Flatpak application (Tier 1 PolicyEngine gated)',
+    risk_tier: 1,
+  },
+  {
+    name: 'screen.capture_context',
+    description: 'Capture current screen context via grim/portal (Tier 1 PolicyEngine gated)',
+    risk_tier: 1,
+  },
+  {
+    name: 'notes.quick_capture',
+    description: 'Append a timestamped markdown note to quick-notes.md',
+    risk_tier: 0,
+  },
+];
 
 export const DEMO_SCENARIOS: DemoScenarioMeta[] = [
   {
@@ -399,6 +423,7 @@ export class AiosIpcClient {
           power_profile: this.demoBatteryPercent < 20 ? 'power-saver' : 'balanced',
           llm_ready: true,
           voice_models_ready: true,
+          mcp_tools: DEFAULT_MCP_TOOLS,
         } satisfies SystemTelemetry;
 
       case 'voice.get_models':
@@ -542,6 +567,143 @@ export class AiosIpcClient {
   private buildDemoTurnResponse(utterance: string, silentMode: boolean): AgentResponse {
     const q = utterance.toLocaleLowerCase('tr-TR');
     const turnId = makeId();
+
+    if (q.includes('not al') || q.includes('note:')) {
+      const noteText = utterance.replace(/^(not al:|not al|note:)\s*/i, '').trim() || 'hızlı görev';
+      return {
+        turn_id: turnId,
+        surface_mode: 'ambient',
+        spoken_text: silentMode ? '' : `Not kaydedildi: ${noteText}`,
+        embedded_surface: null,
+        cards: [
+          {
+            id: 'card-mcp-note',
+            type: 'summary',
+            title: 'Hızlı Not Kaydedildi',
+            subtitle: 'MCP • notes.quick_capture (Tier 0)',
+            status: 'captured',
+            body: `quick-notes.md dosyasına zaman damgalı not eklendi: "${noteText}"`,
+            items: [
+              {
+                title: 'Hedef Dosya',
+                detail: '/tmp/aios-notes/quick-notes.md',
+                severity: 'info',
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    if (
+      q.includes('yüklü uygulamalar') ||
+      q.includes('yuklu uygulamalar') ||
+      q.includes('list apps')
+    ) {
+      return {
+        turn_id: turnId,
+        surface_mode: 'ambient',
+        spoken_text: silentMode ? '' : 'Yüklü Flatpak uygulamaları listelendi.',
+        embedded_surface: null,
+        cards: [
+          {
+            id: 'card-mcp-flatpak-list',
+            type: 'action_list',
+            title: 'Yüklü Flatpak Uygulamaları',
+            subtitle: 'MCP • flatpak.list_apps (Tier 0)',
+            status: 'ready',
+            body: 'Flatpak ortamında algılanan masaüstü uygulamaları aşağıda listelenir.',
+            actions: [
+              {
+                id: 'app-evince',
+                label: 'Evince Belge Görüntüleyici (org.gnome.Evince)',
+                tier: 0,
+                tool: 'surface.command',
+                target: 'split',
+              },
+              {
+                id: 'app-firefox',
+                label: 'Firefox Web Tarayıcı (org.mozilla.firefox)',
+                tier: 0,
+                tool: 'surface.command',
+                target: 'split',
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    if (
+      q.includes('ekran') &&
+      (q.includes('hata') || q.includes('açıkla') || q.includes('acikla') || q.includes('capture'))
+    ) {
+      return {
+        turn_id: turnId,
+        surface_mode: 'ambient',
+        spoken_text: silentMode ? '' : 'Ekran bağlamı yakalandı ve incelendi.',
+        embedded_surface: null,
+        cards: [
+          {
+            id: 'card-mcp-screen-context',
+            type: 'summary',
+            title: 'Ekran Bağlamı Analizi',
+            subtitle: 'MCP • screen.capture_context (Tier 1)',
+            status: 'captured',
+            body: 'Wayland oturumundan ekran bağlamı yakalandı. Etkin yüzeyde kritik bir sistem hatası saptanmadı.',
+            items: [
+              {
+                title: 'Yakalama Kaynağı',
+                detail: 'grim / xdg-desktop-portal-wlr • eDP-1',
+                severity: 'info',
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    if (q.includes('pil') || q.includes('batarya') || q.includes('battery')) {
+      return {
+        turn_id: turnId,
+        surface_mode: 'ambient',
+        spoken_text: silentMode
+          ? ''
+          : `Pil seviyesi yüzde ${this.demoBatteryPercent}, güç profili dengeli modda.`,
+        embedded_surface: null,
+        cards: [
+          {
+            id: 'card-sys-battery',
+            type: 'system_control',
+            title: 'Pil & Sistem Durumu',
+            subtitle: 'Tier 0 UPower + PowerProfiles',
+            status: 'ready',
+            body: `Pil %${this.demoBatteryPercent} (deşarj). Wake-Word %20 eşiğinin üzerinde olduğu için etkin.`,
+            items: [
+              {
+                title: 'Pil Seviyesi',
+                detail: `%${this.demoBatteryPercent} • ${this.demoBatteryPercent < 20 ? 'Güç Tasarrufu' : 'Normal'}`,
+                severity: this.demoBatteryPercent < 20 ? 'high' : 'info',
+              },
+              {
+                title: 'Güç Profili',
+                detail: this.demoBatteryPercent < 20 ? 'power-saver' : 'balanced',
+                severity: 'info',
+              },
+            ],
+            actions: [
+              {
+                id: 'sys-power-saver',
+                label: 'Güç Tasarrufu Profilini Etkinleştir',
+                tier: 0,
+                tool: 'power.set_profile',
+                target: 'power-saver',
+              },
+            ],
+          },
+        ],
+      };
+    }
 
     if (q.includes('sil') || q.includes('delete') || q.includes('onay') || q.includes('backup')) {
       this.emitNotification('policy.audit_event', {

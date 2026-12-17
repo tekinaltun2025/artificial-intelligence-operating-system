@@ -88,6 +88,12 @@ export interface AgentConfig {
   wake_word_enabled: boolean;
 }
 
+export interface McpToolDef {
+  name: string;
+  description: string;
+  risk_tier: RiskTier;
+}
+
 export interface SystemTelemetry {
   battery_percent: number;
   battery_state: string;
@@ -96,6 +102,7 @@ export interface SystemTelemetry {
   power_profile: string;
   llm_ready: boolean;
   voice_models_ready: boolean;
+  mcp_tools?: McpToolDef[];
 }
 
 export interface VoiceModelStatus {

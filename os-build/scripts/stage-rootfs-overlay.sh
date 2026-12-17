@@ -120,6 +120,7 @@ REQUIRED_FILES=(
   "${SYSTEMD_DIR}/aios-bridge.service"
   "${SYSTEMD_DIR}/ai-shell.service"
   "${SYSTEMD_DIR}/llama-server.service"
+  "${SYSTEMD_DIR}/aether-compositor.service"
   "${APPARMOR_DIR}/opt.aios.bin.voiced"
   "${APPARMOR_DIR}/opt.aios.bin.memoryd"
   "${APPARMOR_DIR}/opt.aios.bin.os-agentd"
@@ -150,7 +151,7 @@ install -d -m 0755 \
   "${STAGE_ROOT}/usr/lib/sysupdate.d"
 
 # 1. Compiled Rust daemon & shell-host binaries
-BINARIES=(voiced memoryd os-agentd aios-bridge aios-shell-host)
+BINARIES=(voiced memoryd os-agentd aios-bridge aios-shell-host aetherctl aether-compositor)
 declare -A BINARY_SOURCES=()
 for bin in "${BINARIES[@]}"; do
   src_bin="$(resolve_binary "$bin")"
@@ -179,7 +180,7 @@ install -m 0644 "$OS_ISSUE" "${STAGE_ROOT}/etc/issue"
 install -m 0644 "$OS_ISSUE" "${STAGE_ROOT}/etc/issue.net"
 
 # 6. systemd user service units
-for unit in voiced.service memoryd.service os-agentd.service aios-bridge.service ai-shell.service llama-server.service; do
+for unit in voiced.service memoryd.service os-agentd.service aios-bridge.service ai-shell.service llama-server.service aether-compositor.service; do
   install -m 0644 "${SYSTEMD_DIR}/${unit}" "${STAGE_ROOT}/usr/lib/systemd/user/${unit}"
 done
 
@@ -240,6 +241,7 @@ CONFIG_MANIFEST=(
   "/usr/lib/systemd/user/aios-bridge.service|os-build/systemd/aios-bridge.service"
   "/usr/lib/systemd/user/ai-shell.service|os-build/systemd/ai-shell.service"
   "/usr/lib/systemd/user/llama-server.service|os-build/systemd/llama-server.service"
+  "/usr/lib/systemd/user/aether-compositor.service|os-build/systemd/aether-compositor.service"
   "/etc/apparmor.d/opt.aios.bin.voiced|os-build/apparmor/opt.aios.bin.voiced"
   "/etc/apparmor.d/opt.aios.bin.memoryd|os-build/apparmor/opt.aios.bin.memoryd"
   "/etc/apparmor.d/opt.aios.bin.os-agentd|os-build/apparmor/opt.aios.bin.os-agentd"

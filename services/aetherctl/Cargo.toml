@@ -1,0 +1,18 @@
+[package]
+name = "aetherctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aios-protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+aios-policy = { workspace = true }
+memoryd = { path = "../memoryd" }
+os-agentd = { path = "../os-agentd" }
+tempfile = { workspace = true }
+voiced = { path = "../voiced" }

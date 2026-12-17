@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
-import type { AgentConfig, SystemTelemetry, VoiceModelStatus } from '../types/protocol';
+import { DEFAULT_MCP_TOOLS, type AiosIpcClient, type ConnectionMode } from '../ipc/client';
+import type { AgentConfig, McpToolDef, SystemTelemetry, VoiceModelStatus } from '../types/protocol';
 
 interface OnboardingModalProps {
   open: boolean;
@@ -149,6 +149,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const llmReady = liveTelemetry?.llm_ready ?? false;
   const whisperReady = voiceModels?.whisper_ready ?? liveTelemetry?.voice_models_ready ?? false;
   const piperReady = voiceModels?.piper_ready ?? liveTelemetry?.voice_models_ready ?? false;
+  const hasLiveMcpTools =
+    Array.isArray(liveTelemetry?.mcp_tools) && liveTelemetry.mcp_tools.length > 0;
+  const mcpTools: McpToolDef[] = hasLiveMcpTools
+    ? liveTelemetry!.mcp_tools!
+    : DEFAULT_MCP_TOOLS;
 
   const readinessItems = [
     {
@@ -326,6 +331,30 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <span className="readiness-detail">{item.detail}</span>
                   </div>
                   <span className="readiness-state">{item.ready ? 'HAZIR' : 'BEKLEMEDE'}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* MCP Tools Readiness */}
+          <div className="onboarding-section">
+            <div className="onboarding-section-head">
+              <span className="onboarding-label">MCP Araçları</span>
+              <span className="onboarding-badge-hint">
+                {mcpTools.length} araç • {hasLiveMcpTools ? 'Canlı Telemetri' : 'Demo Varsayılan'}
+              </span>
+            </div>
+            <div className="readiness-grid">
+              {mcpTools.map((tool) => (
+                <div key={tool.name} className="readiness-pill is-ready">
+                  <span className="readiness-dot" />
+                  <div className="readiness-copy">
+                    <span className="readiness-name">{tool.name}</span>
+                    <span className="readiness-detail" title={tool.description}>
+                      {tool.description}
+                    </span>
+                  </div>
+                  <span className="readiness-state mcp-tier-tag">T{tool.risk_tier} • HAZIR</span>
                 </div>
               ))}
             </div>

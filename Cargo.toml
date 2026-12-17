@@ -8,6 +8,8 @@ members = [
     "services/memoryd",
     "services/aios-bridge",
     "services/aios-shell-host",
+    "services/aether-compositor",
+    "services/aetherctl",
 ]
 
 [workspace.package]

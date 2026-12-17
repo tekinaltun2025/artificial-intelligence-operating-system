@@ -13,7 +13,7 @@ mkdir -p /var/lib/systemd/linger /var/lib/aios/models /etc/systemd/user/default.
 touch /var/lib/systemd/linger/aios
 chown -R aios:aios /var/lib/aios
 
-for unit in memoryd.service voiced.service os-agentd.service aios-bridge.service ai-shell.service llama-server.service; do
+for unit in memoryd.service voiced.service os-agentd.service aios-bridge.service ai-shell.service llama-server.service aether-compositor.service; do
   if [[ -f "/usr/lib/systemd/user/${unit}" ]]; then
     ln -sf "/usr/lib/systemd/user/${unit}" "/etc/systemd/user/default.target.wants/${unit}"
   fi
@@ -40,7 +40,11 @@ systemctl enable greetd.service 2>/dev/null || true
 rm -rf /etc/update-motd.d/* 2>/dev/null || true
 printf 'Welcome to Aether AI-Native Laptop OS 0.1 (Liquid Glass + Wayland)\n' > /etc/motd
 
-# Verify native GTK4/Wayland layer-shell binary linkage inside the target image ABI!
+# Verify native GTK4/Wayland layer-shell and Aether compositor binary linkage inside the target image ABI!
 if [[ -x /opt/aios/bin/aios-shell-host ]]; then
   /opt/aios/bin/aios-shell-host --check-env
+fi
+
+if [[ -x /opt/aios/bin/aether-compositor ]]; then
+  /opt/aios/bin/aether-compositor --check-env
 fi

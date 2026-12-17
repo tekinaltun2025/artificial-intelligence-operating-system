@@ -30,6 +30,45 @@ interface LivePushToast {
   fading: boolean;
 }
 
+interface QuickMcpAction {
+  id: string;
+  label: string;
+  utterance: string;
+  tool: string;
+  tier: 0 | 1 | 2;
+}
+
+const QUICK_MCP_ACTIONS: QuickMcpAction[] = [
+  {
+    id: 'mcp-note',
+    label: 'Not Al',
+    utterance: 'not al: hızlı görev',
+    tool: 'notes.quick_capture',
+    tier: 0,
+  },
+  {
+    id: 'mcp-apps',
+    label: 'Yüklü Uygulamalar',
+    utterance: 'yüklü uygulamalar',
+    tool: 'flatpak.list_apps',
+    tier: 0,
+  },
+  {
+    id: 'mcp-screen',
+    label: 'Ekran Bağlamı',
+    utterance: 'ekrandaki hatayı açıkla',
+    tool: 'screen.capture_context',
+    tier: 1,
+  },
+  {
+    id: 'mcp-battery',
+    label: 'Pil & Sistem',
+    utterance: 'pil durumu',
+    tool: 'power.telemetry',
+    tier: 0,
+  },
+];
+
 function extractMemorySearchQuery(input: string): string | null {
   const trimmed = input.trim();
   const slashMatch = /^\/search\s+(.+)$/i.exec(trimmed);
@@ -734,6 +773,22 @@ export const App: React.FC = () => {
             <p className="ambient-tagline">
               Masaüstü yok, pencere karmaşası yok. Konuşun veya sessiz komut paletini açın.
             </p>
+
+            <div className="quick-mcp-strip" role="group" aria-label="Hızlı MCP Eylemleri">
+              {QUICK_MCP_ACTIONS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="quick-mcp-chip"
+                  onClick={() => void executeTurn(item.utterance, false)}
+                  title={`${item.tool} • "${item.utterance}"`}
+                >
+                  <span className="quick-mcp-dot" aria-hidden="true" />
+                  <span className="quick-mcp-label">{item.label}</span>
+                  <span className="quick-mcp-tier">T{item.tier}</span>
+                </button>
+              ))}
+            </div>
 
             <div className="demo-scenarios-grid">
               {DEMO_SCENARIOS.map((scenario) => (
