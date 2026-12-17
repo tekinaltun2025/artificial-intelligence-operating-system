@@ -1,0 +1,534 @@
+//! WebSocket <-> Unix Domain Socket JSON-RPC 2.0 multiplexer bridge for `ai-shell`.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use aios_protocol::{JsonRpcRequest, JsonRpcResponse, SurfaceCommand, SurfaceMode, EmbeddedLayout, uds_rpc_call};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::process::Command;
+use tokio::task::JoinHandle;
+use tokio_tungstenite::accept_hdr_async;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::{HeaderValue, Response as HttpResponse, StatusCode};
+use tracing::{debug, info, warn};
+
+/// Configuration for [`AiosBridge`].
+#[derive(Debug, Clone)]
+pub struct BridgeConfig {
+    pub bind_addr: String,
+    pub agent_sock: PathBuf,
+    pub voiced_sock: PathBuf,
+    pub memory_sock: PathBuf,
+    pub surface_ctl_script: Option<PathBuf>,
+}
+
+impl Default for BridgeConfig {
+    fn default() -> Self {
+        Self {
+            bind_addr: "127.0.0.1:7420".to_string(),
+            agent_sock: PathBuf::from("/tmp/aios-agent.sock"),
+            voiced_sock: PathBuf::from("/tmp/aios-voiced.sock"),
+            memory_sock: PathBuf::from("/tmp/aios-memory.sock"),
+            surface_ctl_script: None,
+        }
+    }
+}
+
+/// WebSocket JSON-RPC 2.0 bridge routing requests to `os-agentd`, `voiced`, `memoryd`,
+/// and compositor `surface-ctl.sh`.
+#[derive(Debug, Clone)]
+pub struct AiosBridge {
+    config: BridgeConfig,
+}
+
+impl AiosBridge {
+    pub fn new(config: BridgeConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> &BridgeConfig {
+        &self.config
+    }
+
+    /// Route a single JSON-RPC 2.0 request to the owning UDS daemon or surface handler.
+    pub async fn route_request(&self, req: &JsonRpcRequest) -> JsonRpcResponse {
+        if req.jsonrpc != "2.0" {
+            return JsonRpcResponse::err(
+                &req.id,
+                -32600,
+                format!("Invalid JSON-RPC version: {}", req.jsonrpc),
+                None,
+            );
+        }
+
+        let method = req.method.as_str();
+        if method.starts_with("voice.") {
+            return forward_uds(&self.config.voiced_sock, "voiced", req).await;
+        }
+        if method.starts_with("agent.") {
+            return forward_uds(&self.config.agent_sock, "os-agentd", req).await;
+        }
+        if method.starts_with("memory.") {
+            return forward_uds(&self.config.memory_sock, "memoryd", req).await;
+        }
+        if method == "surface.command" {
+            return self.handle_surface_command(req).await;
+        }
+
+        JsonRpcResponse::err(
+            &req.id,
+            -32601,
+            format!("Method not found: {method}"),
+            None,
+        )
+    }
+
+    async fn handle_surface_command(&self, req: &JsonRpcRequest) -> JsonRpcResponse {
+        let cmd: SurfaceCommand = match serde_json::from_value(req.params.clone()) {
+            Ok(cmd) => cmd,
+            Err(err) => {
+                return JsonRpcResponse::err(
+                    &req.id,
+                    -32602,
+                    format!("Invalid SurfaceCommand params: {err}"),
+                    None,
+                );
+            }
+        };
+
+        let cmd_json = serde_json::to_value(&cmd).unwrap_or(Value::Null);
+        let niri_socket = std::env::var("NIRI_SOCKET")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+
+        if let (Some(script), Some(_niri_sock)) =
+            (self.config.surface_ctl_script.as_ref(), niri_socket)
+            && script.exists()
+        {
+            match invoke_surface_ctl(script, &cmd).await {
+                Ok(output) => {
+                    return JsonRpcResponse::ok(
+                        &req.id,
+                        json!({
+                            "ok": true,
+                            "applied": true,
+                            "mode": "niri",
+                            "command": cmd_json,
+                            "output": output,
+                        }),
+                    );
+                }
+                Err(err) => {
+                    return JsonRpcResponse::err(
+                        &req.id,
+                        -32000,
+                        format!("Failed to execute surface-ctl: {err}"),
+                        None,
+                    );
+                }
+            }
+        }
+
+        JsonRpcResponse::ok(
+            &req.id,
+            json!({
+                "ok": true,
+                "applied": true,
+                "mode": "dry_run",
+                "command": cmd_json,
+            }),
+        )
+    }
+
+    /// Bind and serve WebSocket JSON-RPC 2.0 connections on `config.bind_addr`.
+    pub async fn serve_ws(self: Arc<Self>) -> std::io::Result<(SocketAddr, JoinHandle<()>)> {
+        let listener = TcpListener::bind(&self.config.bind_addr).await?;
+        let local_addr = listener.local_addr()?;
+        info!(addr = %local_addr, "aios-bridge WebSocket server listening");
+
+        let handle = tokio::spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok((stream, peer)) => {
+                        let bridge = Arc::clone(&self);
+                        tokio::spawn(async move {
+                            bridge.serve_ws_connection(stream, peer).await;
+                        });
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "aios-bridge TCP accept error");
+                        break;
+                    }
+                }
+            }
+        });
+
+        Ok((local_addr, handle))
+    }
+
+    async fn serve_ws_connection(self: Arc<Self>, stream: TcpStream, peer: SocketAddr) {
+        let ws_stream = match accept_hdr_async(stream, |req: &Request, mut resp: Response| {
+            let path = req.uri().path();
+            if path != "/rpc" && path != "/" {
+                let err_resp = HttpResponse::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Some("WebSocket endpoint is /rpc or /".to_string()))
+                    .unwrap_or_else(|_| HttpResponse::new(None));
+                return Err(ErrorResponse::from(err_resp));
+            }
+            resp.headers_mut()
+                .insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
+            Ok(resp)
+        })
+        .await
+        {
+            Ok(ws) => ws,
+            Err(err) => {
+                debug!(peer = %peer, error = %err, "WebSocket handshake rejected or failed");
+                return;
+            }
+        };
+
+        debug!(peer = %peer, "WebSocket client connected");
+        let (mut write, mut read) = ws_stream.split();
+
+        while let Some(frame) = read.next().await {
+            let msg = match frame {
+                Ok(msg) => msg,
+                Err(err) => {
+                    debug!(peer = %peer, error = %err, "WebSocket read error");
+                    break;
+                }
+            };
+
+            match msg {
+                Message::Text(text) => {
+                    let resp = match serde_json::from_str::<JsonRpcRequest>(text.trim()) {
+                        Ok(req) => self.route_request(&req).await,
+                        Err(err) => JsonRpcResponse::err(
+                            "",
+                            -32700,
+                            format!("Parse error: {err}"),
+                            None,
+                        ),
+                    };
+
+                    let payload = match serde_json::to_string(&resp) {
+                        Ok(s) => s,
+                        Err(err) => {
+                            warn!(error = %err, "failed to serialize JsonRpcResponse");
+                            continue;
+                        }
+                    };
+
+                    if let Err(err) = write.send(Message::text(payload)).await {
+                        debug!(peer = %peer, error = %err, "WebSocket write error");
+                        break;
+                    }
+                }
+                Message::Ping(payload) => {
+                    if let Err(err) = write.send(Message::Pong(payload)).await {
+                        debug!(peer = %peer, error = %err, "WebSocket pong write error");
+                        break;
+                    }
+                }
+                Message::Close(_) => break,
+                Message::Binary(_) | Message::Pong(_) | Message::Frame(_) => {}
+            }
+        }
+
+        debug!(peer = %peer, "WebSocket client disconnected");
+    }
+}
+
+async fn forward_uds(
+    socket_path: &Path,
+    service_name: &str,
+    req: &JsonRpcRequest,
+) -> JsonRpcResponse {
+    match uds_rpc_call(socket_path, req).await {
+        Ok(resp) => resp,
+        Err(err) => JsonRpcResponse::err(
+            &req.id,
+            -32000,
+            format!(
+                "Upstream daemon `{service_name}` unreachable at {}: {err}",
+                socket_path.display()
+            ),
+            None,
+        ),
+    }
+}
+
+fn surface_mode_str(mode: SurfaceMode) -> &'static str {
+    match mode {
+        SurfaceMode::Ambient => "ambient",
+        SurfaceMode::Split => "split",
+        SurfaceMode::Immersive => "immersive",
+    }
+}
+
+fn embedded_layout_str(layout: EmbeddedLayout) -> &'static str {
+    match layout {
+        EmbeddedLayout::Left70 => "left_70",
+        EmbeddedLayout::Right70 => "right_70",
+        EmbeddedLayout::Fullscreen => "fullscreen",
+    }
+}
+
+async fn invoke_surface_ctl(script: &Path, cmd: &SurfaceCommand) -> Result<String, String> {
+    let mut command = Command::new(script);
+    match cmd {
+        SurfaceCommand::SetMode { mode } => {
+            command.arg("mode").arg(surface_mode_str(*mode));
+        }
+        SurfaceCommand::LaunchEmbedded {
+            app_id,
+            target,
+            layout,
+        } => {
+            command
+                .arg("launch")
+                .arg(app_id)
+                .arg(target.as_deref().unwrap_or(""))
+                .arg(embedded_layout_str(*layout));
+        }
+        SurfaceCommand::FocusEmbedded { .. } => {
+            command.arg("mode").arg("split");
+        }
+        SurfaceCommand::CloseEmbedded { app_id } => {
+            command.arg("close").arg(app_id);
+        }
+    }
+
+    let output = command
+        .output()
+        .await
+        .map_err(|e| format!("spawn error: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(format!("exit {}: {stderr}", output.status))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aios_policy::PolicyEngine;
+    use futures_util::{SinkExt, StreamExt};
+    use memoryd::MemoryDaemon;
+    use os_agentd::{AgentDaemon, MockOsToolBridge};
+    use tempfile::tempdir;
+    use tokio_tungstenite::connect_async;
+    use voiced::VoiceDaemon;
+
+    async fn ws_rpc_call(
+        ws_write: &mut futures_util::stream::SplitSink<
+            tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+            Message,
+        >,
+        ws_read: &mut futures_util::stream::SplitStream<
+            tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+        >,
+        req: &JsonRpcRequest,
+    ) -> JsonRpcResponse {
+        let raw = serde_json::to_string(req).expect("serialize request");
+        ws_write
+            .send(Message::text(raw))
+            .await
+            .expect("send ws text frame");
+        let frame = ws_read
+            .next()
+            .await
+            .expect("ws stream should stay open")
+            .expect("valid ws frame");
+        let text = frame.into_text().expect("response frame should be text");
+        serde_json::from_str::<JsonRpcResponse>(&text).expect("parse JsonRpcResponse")
+    }
+
+    #[tokio::test]
+    async fn live_websocket_to_uds_multiplexing_across_all_daemons() {
+        let dir = tempdir().expect("tempdir");
+        let memory_sock = dir.path().join("memory.sock");
+        let voiced_sock = dir.path().join("voiced.sock");
+        let agent_sock = dir.path().join("agent.sock");
+
+        // Boot real MemoryDaemon, VoiceDaemon, and AgentDaemon on temp UDS sockets.
+        let memory_daemon = Arc::new(MemoryDaemon::new());
+        let memory_srv = Arc::clone(&memory_daemon)
+            .serve_uds(memory_sock.clone())
+            .await
+            .expect("start memoryd");
+
+        let voice_daemon = Arc::new(VoiceDaemon::with_mocks());
+        let voice_srv = Arc::clone(&voice_daemon)
+            .serve_uds(voiced_sock.clone())
+            .await
+            .expect("start voiced");
+
+        let policy = Arc::new(PolicyEngine::new("test-bridge-secret", None));
+        let mock_tools = Arc::new(MockOsToolBridge::new());
+        let agent_daemon = Arc::new(AgentDaemon::new(
+            policy,
+            mock_tools.clone(),
+            Some(memory_sock.clone()),
+        ));
+        let agent_srv = Arc::clone(&agent_daemon)
+            .serve_uds(agent_sock.clone())
+            .await
+            .expect("start os-agentd");
+
+        // Boot AiosBridge on 127.0.0.1:0.
+        let bridge = Arc::new(AiosBridge::new(BridgeConfig {
+            bind_addr: "127.0.0.1:0".to_string(),
+            agent_sock: agent_sock.clone(),
+            voiced_sock: voiced_sock.clone(),
+            memory_sock: memory_sock.clone(),
+            surface_ctl_script: None,
+        }));
+        let (addr, bridge_srv) = Arc::clone(&bridge).serve_ws().await.expect("start bridge");
+
+        let ws_url = format!("ws://127.0.0.1:{}/rpc", addr.port());
+        let (ws_stream, _) = connect_async(&ws_url)
+            .await
+            .expect("connect WebSocket client to /rpc");
+        let (mut ws_write, mut ws_read) = ws_stream.split();
+
+        // 1. memory.index -> memoryd
+        let index_req = JsonRpcRequest::new(
+            "memory.index",
+            json!({
+                "id": "doc_contract_1",
+                "path": "/home/user/Documents/Tedarik_Sozlesmesi_2026.pdf",
+                "title": "2026 Tedarik Sözleşmesi",
+                "content": "Madde 7.2: Tek taraflı fesih cezası %20 olarak belirlenmiştir.",
+                "tags": ["sözleşme", "pdf"],
+                "updated_at": "2026-12-17T10:00:00Z"
+            }),
+        );
+        let index_resp = ws_rpc_call(&mut ws_write, &mut ws_read, &index_req).await;
+        assert!(index_resp.error.is_none(), "unexpected error: {:?}", index_resp.error);
+        assert_eq!(index_resp.id, index_req.id);
+        assert_eq!(index_resp.result.as_ref().unwrap()["indexed"], true);
+
+        // 2a. agent.turn (Tier 0 volume) -> os-agentd
+        let vol_req = JsonRpcRequest::new(
+            "agent.turn",
+            json!({
+                "utterance": "sesi %35 yap",
+                "silent_mode": false
+            }),
+        );
+        let vol_resp = ws_rpc_call(&mut ws_write, &mut ws_read, &vol_req).await;
+        assert!(vol_resp.error.is_none(), "unexpected error: {:?}", vol_resp.error);
+        let vol_result = vol_resp.result.unwrap();
+        assert_eq!(vol_result["surface_mode"], "ambient");
+        assert_eq!(mock_tools.snapshot().volume, 35);
+
+        // 2b. agent.turn (document split mode querying memoryd over UDS) -> os-agentd -> memoryd
+        let doc_req = JsonRpcRequest::new(
+            "agent.turn",
+            json!({
+                "utterance": "Geçen haftaki sözleşme PDF'ini özetle",
+                "silent_mode": false
+            }),
+        );
+        let doc_resp = ws_rpc_call(&mut ws_write, &mut ws_read, &doc_req).await;
+        assert!(doc_resp.error.is_none(), "unexpected error: {:?}", doc_resp.error);
+        let doc_result = doc_resp.result.unwrap();
+        assert_eq!(doc_result["surface_mode"], "split");
+        assert_eq!(
+            doc_result["embedded_surface"]["target"],
+            "/home/user/Documents/Tedarik_Sozlesmesi_2026.pdf"
+        );
+        assert_eq!(doc_result["embedded_surface"]["layout"], "left_70");
+
+        // 3. voice.ptt_start & voice.set_battery -> voiced
+        let ptt_req = JsonRpcRequest::new("voice.ptt_start", json!({}));
+        let ptt_resp = ws_rpc_call(&mut ws_write, &mut ws_read, &ptt_req).await;
+        assert!(ptt_resp.error.is_none(), "unexpected error: {:?}", ptt_resp.error);
+        assert_eq!(ptt_resp.result.unwrap()["state"], "listening");
+
+        let bat_req = JsonRpcRequest::new("voice.set_battery", json!({ "percent": 15 }));
+        let bat_resp = ws_rpc_call(&mut ws_write, &mut ws_read, &bat_req).await;
+        assert!(bat_resp.error.is_none(), "unexpected error: {:?}", bat_resp.error);
+        let bat_result = bat_resp.result.unwrap();
+        assert_eq!(bat_result["battery_percent"], 15);
+        assert_eq!(bat_result["wake_word_enabled"], false);
+
+        // 4. surface.command (headless dry_run)
+        let surf_req = JsonRpcRequest::new(
+            "surface.command",
+            json!({
+                "action": "set_mode",
+                "mode": "split"
+            }),
+        );
+        let surf_resp = ws_rpc_call(&mut ws_write, &mut ws_read, &surf_req).await;
+        assert!(surf_resp.error.is_none(), "unexpected error: {:?}", surf_resp.error);
+        let surf_result = surf_resp.result.unwrap();
+        assert_eq!(surf_result["applied"], true);
+        assert_eq!(surf_result["mode"], "dry_run");
+        assert_eq!(surf_result["command"]["action"], "set_mode");
+        assert_eq!(surf_result["command"]["mode"], "split");
+
+        // 5. Malformed JSON returns -32700 without dropping the socket
+        ws_write
+            .send(Message::text("{not valid json"))
+            .await
+            .expect("send malformed frame");
+        let parse_err_frame = ws_read
+            .next()
+            .await
+            .expect("socket must remain open after -32700")
+            .expect("valid text frame");
+        let parse_err_resp: JsonRpcResponse =
+            serde_json::from_str(&parse_err_frame.into_text().unwrap()).unwrap();
+        assert_eq!(parse_err_resp.error.as_ref().unwrap().code, -32700);
+
+        // Confirm socket still works after malformed JSON error
+        let post_err_req = JsonRpcRequest::new("voice.get_state", json!({}));
+        let post_err_resp = ws_rpc_call(&mut ws_write, &mut ws_read, &post_err_req).await;
+        assert!(post_err_resp.error.is_none());
+        assert_eq!(post_err_resp.result.unwrap()["battery_percent"], 15);
+
+        // 6. Unknown method returns -32601
+        let unknown_req = JsonRpcRequest::new("unknown.method", json!({}));
+        let unknown_resp = ws_rpc_call(&mut ws_write, &mut ws_read, &unknown_req).await;
+        assert_eq!(unknown_resp.error.as_ref().unwrap().code, -32601);
+
+        let _ = ws_write.close().await;
+        bridge_srv.abort();
+        agent_srv.abort();
+        voice_srv.abort();
+        memory_srv.abort();
+    }
+
+    #[tokio::test]
+    async fn unreachable_uds_daemon_returns_minus_32000() {
+        let dir = tempdir().expect("tempdir");
+        let bridge = AiosBridge::new(BridgeConfig {
+            bind_addr: "127.0.0.1:0".to_string(),
+            agent_sock: dir.path().join("missing-agent.sock"),
+            voiced_sock: dir.path().join("missing-voiced.sock"),
+            memory_sock: dir.path().join("missing-memory.sock"),
+            surface_ctl_script: None,
+        });
+
+        let req = JsonRpcRequest::new("agent.turn", json!({"utterance": "pil durumu"}));
+        let resp = bridge.route_request(&req).await;
+        let err = resp.error.expect("expected -32000 error");
+        assert_eq!(err.code, -32000);
+        assert!(err.message.contains("os-agentd"));
+    }
+}

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use aios_policy::PolicyEngine;
+use os_agentd::llm::{HybridLlmRouter, HybridRouterConfig};
 use os_agentd::{AgentDaemon, LinuxSystemToolBridge};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -30,7 +31,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let policy = Arc::new(PolicyEngine::new(signing_secret, audit_log_path));
     let tools = Arc::new(LinuxSystemToolBridge::new());
-    let daemon = Arc::new(AgentDaemon::new(policy, tools, memory_socket));
+    let mut daemon = AgentDaemon::new(policy, tools, memory_socket);
+
+    let llm_config = HybridRouterConfig::from_env();
+    if let Some(router) = HybridLlmRouter::from_config(&llm_config) {
+        info!(
+            air_gapped = llm_config.air_gapped_mode,
+            has_local = llm_config.local_endpoint.is_some(),
+            has_cloud = llm_config.cloud_endpoint.is_some(),
+            "hybrid LLM router enabled"
+        );
+        daemon = daemon.with_llm_router(Arc::new(router));
+    }
+
+    let daemon = Arc::new(daemon);
 
     let server_handle = daemon.serve_uds(socket_path.clone()).await?;
     info!("os-agentd ready on {}", socket_path.display());

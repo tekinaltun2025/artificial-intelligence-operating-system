@@ -1,0 +1,23 @@
+[package]
+name = "aios-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aios-protocol = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+aios-policy = { workspace = true }
+memoryd = { path = "../memoryd" }
+os-agentd = { path = "../os-agentd" }
+tempfile = { workspace = true }
+voiced = { path = "../voiced" }

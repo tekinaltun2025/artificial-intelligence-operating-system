@@ -1,6 +1,8 @@
 //! Core OS Agent daemon library: deterministic intent routing, policy enforcement,
 //! system tool bridge, and JSON-RPC 2.0 UDS server.
 
+pub mod llm;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -297,11 +299,13 @@ pub struct AgentApproveRequest {
     pub tier: Option<u8>,
 }
 
-/// Core OS Agent daemon combining `PolicyEngine`, `OsToolBridge`, and optional `memoryd` UDS IPC.
+/// Core OS Agent daemon combining `PolicyEngine`, `OsToolBridge`, optional `memoryd` UDS IPC,
+/// and an optional [`llm::HybridLlmRouter`] for open-ended reasoning.
 pub struct AgentDaemon {
     policy: Arc<PolicyEngine>,
     tools: Arc<dyn OsToolBridge>,
     memory_socket: Option<PathBuf>,
+    llm_router: Option<Arc<llm::HybridLlmRouter>>,
 }
 
 impl AgentDaemon {
@@ -314,7 +318,14 @@ impl AgentDaemon {
             policy,
             tools,
             memory_socket,
+            llm_router: None,
         }
+    }
+
+    /// Attach a [`llm::HybridLlmRouter`] for general/unmatched open-ended turns.
+    pub fn with_llm_router(mut self, router: Arc<llm::HybridLlmRouter>) -> Self {
+        self.llm_router = Some(router);
+        self
     }
 
     /// Process a single user turn with fast deterministic Tier 0/1 routing
@@ -346,6 +357,49 @@ impl AgentDaemon {
         }
         if is_battery_intent(&norm) {
             return self.handle_battery_turn(turn_id, &req).await;
+        }
+
+        if let Some(ref router) = self.llm_router {
+            let low_battery = if router.low_battery_local_only() {
+                matches!(self.tools.get_battery().await, Ok((pct, _)) if pct < 20)
+            } else {
+                false
+            };
+
+            let context = if low_battery {
+                Some("power_state.low_battery=true")
+            } else {
+                None
+            };
+
+            let llm_result = if low_battery && router.low_battery_local_only() {
+                router
+                    .route_complex_turn_local_only(&req.utterance, req.silent_mode, context)
+                    .await
+            } else {
+                router
+                    .route_complex_turn(&req.utterance, req.silent_mode, false, context)
+                    .await
+            };
+
+            match llm_result {
+                Ok((tier, mut resp)) => {
+                    info!(?tier, "os-agentd handled open-ended turn via hybrid LLM router");
+                    if let Some(denied) = sanitize_llm_response(
+                        &self.policy,
+                        &turn_id,
+                        req.silent_mode,
+                        req.approval_token.as_ref(),
+                        &mut resp,
+                    ) {
+                        return denied;
+                    }
+                    return resp;
+                }
+                Err(err) => {
+                    warn!("hybrid LLM router unavailable, falling back to offline summary: {err}");
+                }
+            }
         }
 
         AgentResponse {
@@ -1085,6 +1139,60 @@ fn spoken(silent_mode: bool, text: &str) -> String {
     } else {
         text.to_string()
     }
+}
+
+pub(crate) fn sanitize_llm_response(
+    policy: &PolicyEngine,
+    turn_id: &str,
+    silent_mode: bool,
+    approval_token: Option<&ApprovalToken>,
+    resp: &mut AgentResponse,
+) -> Option<AgentResponse> {
+    if resp.turn_id.trim().is_empty() {
+        resp.turn_id = turn_id.to_string();
+    }
+    if silent_mode {
+        resp.spoken_text.clear();
+    }
+
+    if let Some(ref surface) = resp.embedded_surface {
+        let target = surface.target.as_deref().unwrap_or(&surface.app_id);
+        let decision = policy.evaluate("surface.launch_app", target, approval_token);
+        if !decision.allowed {
+            return Some(denied_card_response(
+                turn_id.to_string(),
+                silent_mode,
+                "surface.launch_app",
+                target,
+                decision.reason,
+            ));
+        }
+    }
+
+    for card in &mut resp.cards {
+        for action in &mut card.actions {
+            let tool_name = action.tool.as_deref().unwrap_or("system.sudo");
+            let required_tier = PolicyEngine::classify_action(tool_name).as_u8();
+            if action.tier < required_tier {
+                action.tier = required_tier;
+            }
+
+            if let Some(ref target) = action.target
+                && PolicyEngine::is_secret_path(target)
+            {
+                let decision = policy.evaluate(tool_name, target, approval_token);
+                return Some(denied_card_response(
+                    turn_id.to_string(),
+                    silent_mode,
+                    tool_name,
+                    target,
+                    decision.reason,
+                ));
+            }
+        }
+    }
+
+    None
 }
 
 fn normalize_turkish_lower(input: &str) -> String {

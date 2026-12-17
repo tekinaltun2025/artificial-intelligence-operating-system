@@ -1,13 +1,17 @@
 //! Local hybrid semantic memory daemon library.
 
+pub mod sqlite_store;
+pub use sqlite_store::SqliteFtsMemoryStore;
+
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aios_protocol::{
     read_ndjson, write_ndjson, JsonRpcRequest, JsonRpcResponse, MemoryDocument, MemorySearchHit,
     MemorySearchQuery,
 };
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
@@ -57,7 +61,7 @@ pub fn is_secret_path(path: &str) -> bool {
     false
 }
 
-fn push_normalized_char(out: &mut String, ch: char) {
+pub(crate) fn push_normalized_char(out: &mut String, ch: char) {
     if ch == 'İ' {
         out.push('i');
         return;
@@ -423,6 +427,23 @@ impl MemoryDaemon {
         guard.search(&query)
     }
 
+    /// Recursively walks `root`, skipping hidden/system directories and secret paths,
+    /// indexing `.md`, `.txt`, `.json`, `.rs`, `.toml` files <= 512 KB.
+    pub async fn index_directory(&self, root: &Path) -> Result<usize, String> {
+        let root_buf = root.to_path_buf();
+        let docs = tokio::task::spawn_blocking(move || collect_directory_documents(&root_buf))
+            .await
+            .map_err(|err| format!("directory walk task failed: {err}"))??;
+
+        let mut indexed = 0usize;
+        let mut guard = self.index.write().await;
+        for doc in docs {
+            guard.upsert(doc)?;
+            indexed += 1;
+        }
+        Ok(indexed)
+    }
+
     async fn handle_rpc(self: &Arc<Self>, req: JsonRpcRequest) -> JsonRpcResponse {
         match req.method.as_str() {
             "memory.index" => {
@@ -545,6 +566,107 @@ impl MemoryDaemon {
 
         Ok(handle)
     }
+}
+
+const MAX_INDEXED_FILE_BYTES: u64 = 512 * 1024;
+const INDEXABLE_EXTENSIONS: &[&str] = &["md", "txt", "json", "rs", "toml"];
+const SKIPPED_DIR_NAMES: &[&str] = &[".git", "target", "node_modules", ".ssh"];
+
+fn should_skip_dir_name(name: &str) -> bool {
+    name.starts_with('.') || SKIPPED_DIR_NAMES.contains(&name)
+}
+
+fn collect_directory_documents(root: &Path) -> Result<Vec<MemoryDocument>, String> {
+    if !root.exists() {
+        return Err(format!("directory does not exist: {}", root.display()));
+    }
+    if !root.is_dir() {
+        return Err(format!("path is not a directory: {}", root.display()));
+    }
+    if is_secret_path(&root.to_string_lossy()) {
+        return Err(format!("refused to index secret directory: {}", root.display()));
+    }
+
+    let mut docs = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) => {
+                warn!(path = %dir.display(), error = %err, "failed to read directory during indexing");
+                continue;
+            }
+        };
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let path_str = path.to_string_lossy().to_string();
+            if is_secret_path(&path_str) {
+                continue;
+            }
+
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+
+            let file_name = entry.file_name();
+            let name_str = file_name.to_string_lossy();
+
+            if file_type.is_dir() {
+                if !should_skip_dir_name(&name_str) {
+                    stack.push(path);
+                }
+                continue;
+            }
+
+            if !file_type.is_file() || name_str.starts_with('.') {
+                continue;
+            }
+
+            let Some(ext) = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+            else {
+                continue;
+            };
+            if !INDEXABLE_EXTENSIONS.contains(&ext.as_str()) {
+                continue;
+            }
+
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.len() > MAX_INDEXED_FILE_BYTES {
+                continue;
+            }
+
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+
+            let updated_at = metadata
+                .modified()
+                .ok()
+                .map(DateTime::<Utc>::from)
+                .unwrap_or_else(Utc::now);
+
+            docs.push(MemoryDocument {
+                id: format!("file:{path_str}"),
+                path: path_str,
+                title: name_str.to_string(),
+                content,
+                tags: vec![ext],
+                updated_at,
+            });
+        }
+    }
+
+    Ok(docs)
 }
 
 #[cfg(test)]
