@@ -9,8 +9,8 @@
   </core>
 
   <theme>
-    <name>Adwaita-dark</name>
-    <cornerRadius>0</cornerRadius>
+    <name>Adwaita</name>
+    <cornerRadius>20</cornerRadius>
     <keepBorder>no</keepBorder>
   </theme>
 
@@ -103,6 +103,30 @@
       <action name="ResizeTo" width="70%" height="100%" />
     </windowRule>
     <windowRule identifier="libreoffice-*" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="google-chrome" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="chromium" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="code" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="foot" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="lm-studio" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="70%" height="100%" />
+    </windowRule>
+    <windowRule identifier="org.remmina.Remmina" serverDecoration="no">
       <action name="MoveTo" x="0" y="0" />
       <action name="ResizeTo" width="70%" height="100%" />
     </windowRule>

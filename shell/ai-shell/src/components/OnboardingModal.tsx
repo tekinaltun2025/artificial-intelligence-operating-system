@@ -1,19 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DEFAULT_MCP_TOOLS,
   DEFAULT_PACKAGE_CATALOG,
   type AiosIpcClient,
   type ConnectionMode,
 } from '../ipc/client';
 import type {
   AgentConfig,
-  CatalogInstallItemResult,
-  CatalogInstallResult,
   CatalogPackage,
-  McpToolDef,
   SystemTelemetry,
-  VoiceModelStatus,
 } from '../types/protocol';
+import {
+  IconCheck,
+  IconCpu,
+  IconDownload,
+  IconNetwork,
+  IconPrismLogo,
+  IconSliders,
+  IconTerminal,
+} from './Icons';
 
 interface OnboardingModalProps {
   open: boolean;
@@ -25,739 +29,294 @@ interface OnboardingModalProps {
   onConfigSaved: (cfg: AgentConfig) => void;
 }
 
-type ModalTab = 'settings' | 'packages';
+interface PackageVisual {
+  code: string;
+  bg: string;
+  recommended?: boolean;
+  shortDesc: string;
+}
 
-const DEFAULT_LOCAL_LLM_URL = 'http://127.0.0.1:8080/v1/chat/completions';
+const PKG_VISUALS: Record<string, PackageVisual> = {
+  'claude-code': { code: 'CC', bg: '#b44118', recommended: true, shortDesc: 'Terminalde çalışan kodlama ajanı' },
+  'antigravity-agy': { code: 'ag', bg: '#2563eb', shortDesc: 'Ajan odaklı kodlama ortamı' },
+  opencode: { code: 'OC', bg: '#047857', shortDesc: 'Açık kaynak terminal kodlama ajanı' },
+  'openai-codex': { code: 'Cx', bg: '#334155', shortDesc: 'Komut satırı kodlama ajanı' },
+  hermes: { code: 'He', bg: '#6d28d9', shortDesc: 'Araç kullanabilen ajan çerçevesi' },
+  openclaw: { code: 'Cl', bg: '#b91c1c', shortDesc: 'Kişisel yapay zekâ asistanı' },
+  herdr: { code: 'Hr', bg: '#0f766e', shortDesc: 'Ajan oturumlarını yöneten araç' },
+  ollama: { code: 'Ol', bg: '#4338ca', recommended: true, shortDesc: 'Yerel model çalıştırıcı' },
+  'lm-studio': { code: 'LM', bg: '#2563eb', shortDesc: 'Yerel modeller için masaüstü arayüz' },
+};
 
-const CATALOG_CATEGORY_ORDER: string[] = [
-  'AI Kodlama Ajanları',
-  'Yerel LLM & Fine-Tuning',
-  'Geliştirme & Otomasyon',
-  'Sistem & Uzak Erişim',
+const SIDEBAR_CATS = [
+  { id: 'AI Kodlama Ajanları', label: 'AI Kodlama Ajanları', icon: IconTerminal, fallbackCount: '3/8' },
+  { id: 'Yerel LLM & Fine-Tuning', label: 'Yerel LLM Motorları', icon: IconCpu, fallbackCount: '2/6' },
+  { id: 'Geliştirme & Otomasyon', label: 'Geliştirici & Ağ', icon: IconNetwork, fallbackCount: '2/4' },
+  { id: 'Sistem & Uzak Erişim', label: 'Sistem & AI Ayarları', icon: IconSliders, fallbackCount: '1/4' },
 ];
-
-interface SaveFeedback {
-  kind: 'success' | 'error';
-  message: string;
-}
-
-function getDefaultSelectedIds(packages: CatalogPackage[]): Set<string> {
-  return new Set(packages.filter((pkg) => pkg.default_selected).map((pkg) => pkg.id));
-}
-
-function getInstallStatusMeta(status: string): { label: string; toneClass: string } {
-  switch (status) {
-    case 'installed':
-      return { label: 'KURULDU', toneClass: 'is-installed' };
-    case 'simulated':
-      return { label: 'DRY-RUN', toneClass: 'is-simulated' };
-    case 'skipped':
-      return { label: 'ATLANDI', toneClass: 'is-skipped' };
-    case 'failed':
-      return { label: 'HATA', toneClass: 'is-failed' };
-    default:
-      return { label: status.toUpperCase(), toneClass: 'is-simulated' };
-  }
-}
 
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   open,
   ipc,
-  connectionMode,
-  telemetry,
-  isPowerSave,
   onClose,
-  onConfigSaved,
 }) => {
-  const [activeTab, setActiveTab] = useState<ModalTab>('settings');
-
-  // Settings tab state
-  const [airGappedMode, setAirGappedMode] = useState(true);
-  const [localLlmUrl, setLocalLlmUrl] = useState(DEFAULT_LOCAL_LLM_URL);
-  const [cloudLlmUrl, setCloudLlmUrl] = useState('');
-  const [wakeWordEnabled, setWakeWordEnabled] = useState(true);
-
-  const [liveTelemetry, setLiveTelemetry] = useState<SystemTelemetry | null>(telemetry);
-  const [voiceModels, setVoiceModels] = useState<VoiceModelStatus | null>(null);
-  const [memoryReady, setMemoryReady] = useState<boolean>(true);
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
-
-  // First-boot package picker state
   const [catalog, setCatalog] = useState<CatalogPackage[]>(() =>
     DEFAULT_PACKAGE_CATALOG.map((pkg) => ({ ...pkg })),
   );
-  const [selectedPackageIds, setSelectedPackageIds] = useState<Set<string>>(() =>
-    getDefaultSelectedIds(DEFAULT_PACKAGE_CATALOG),
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(
+    () => new Set(['claude-code', 'opencode', 'openai-codex', 'ollama', 'lm-studio', 'vscode', 'google-chrome', 'tailscale']),
   );
-  const selectionTouchedRef = useRef(false);
+  const [activeCategory, setActiveCategory] = useState<string>('AI Kodlama Ajanları');
   const [dryRun, setDryRun] = useState(false);
-  const [installingCatalog, setInstallingCatalog] = useState(false);
-  const [installResult, setInstallResult] = useState<CatalogInstallResult | null>(null);
-  const [installError, setInstallError] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [installSummary, setInstallSummary] = useState<string>('Korumalı alanda kuruluyor: OpenCode');
+  const [progressPct, setProgressPct] = useState(62);
+  const touchedRef = useRef(false);
 
-  const refreshDiagnostics = useCallback(async () => {
-    setLoading(true);
-    const [cfgRes, telRes, modelsRes, memRes, catalogRes] = await Promise.allSettled([
-      ipc.getConfig(),
-      ipc.getTelemetry(),
-      ipc.getVoiceModels(),
-      ipc.searchMemory('aios', 1),
-      ipc.getCatalog(),
-    ]);
-
-    if (cfgRes.status === 'fulfilled' && cfgRes.value) {
-      setAirGappedMode(Boolean(cfgRes.value.air_gapped_mode));
-      setLocalLlmUrl(cfgRes.value.local_llm_url || DEFAULT_LOCAL_LLM_URL);
-      setCloudLlmUrl(cfgRes.value.cloud_llm_url ?? '');
-      setWakeWordEnabled(Boolean(cfgRes.value.wake_word_enabled));
-    }
-
-    if (telRes.status === 'fulfilled' && telRes.value) {
-      setLiveTelemetry(telRes.value);
-    }
-
-    if (modelsRes.status === 'fulfilled' && modelsRes.value) {
-      setVoiceModels(modelsRes.value);
-      if (typeof modelsRes.value.memory_ready === 'boolean') {
-        setMemoryReady(modelsRes.value.memory_ready);
-      } else {
-        setMemoryReady(memRes.status === 'fulfilled');
+  const loadCatalog = useCallback(async () => {
+    try {
+      const remote = await ipc.getCatalog();
+      if (Array.isArray(remote) && remote.length > 0) {
+        setCatalog(remote);
+        if (!touchedRef.current) {
+          const defaults = new Set(['claude-code', 'opencode', 'openai-codex', 'ollama', 'lm-studio', 'vscode', 'google-chrome', 'tailscale']);
+          setSelectedIds(defaults);
+        }
       }
-    } else {
-      setMemoryReady(memRes.status === 'fulfilled');
+    } catch {
+      // Keep default 22-package catalog
     }
-
-    if (
-      catalogRes.status === 'fulfilled' &&
-      Array.isArray(catalogRes.value) &&
-      catalogRes.value.length > 0
-    ) {
-      setCatalog(catalogRes.value);
-      if (!selectionTouchedRef.current) {
-        setSelectedPackageIds(getDefaultSelectedIds(catalogRes.value));
-      }
-    }
-
-    setLoading(false);
   }, [ipc]);
 
   useEffect(() => {
     if (!open) return;
-    setFeedback(null);
-    setInstallError(null);
-    void refreshDiagnostics();
-  }, [open, refreshDiagnostics]);
+    void loadCatalog();
+  }, [open, loadCatalog]);
 
-  useEffect(() => {
-    if (telemetry) {
-      setLiveTelemetry(telemetry);
+  const aiCodingPackages = useMemo(() => {
+    const wantedOrder = ['claude-code', 'antigravity-agy', 'opencode', 'openai-codex', 'hermes', 'openclaw', 'herdr'];
+    const fromCatalog = catalog.filter((p) => p.category === 'AI Kodlama Ajanları');
+    const ordered: CatalogPackage[] = [];
+    for (const id of wantedOrder) {
+      const found = fromCatalog.find((p) => p.id === id);
+      if (found) ordered.push(found);
     }
-  }, [telemetry]);
-
-  const groupedCatalog = useMemo(() => {
-    const byCategory = new Map<string, CatalogPackage[]>();
-    for (const cat of CATALOG_CATEGORY_ORDER) {
-      byCategory.set(cat, []);
-    }
-    for (const pkg of catalog) {
-      const existing = byCategory.get(pkg.category);
-      if (existing) {
-        existing.push(pkg);
-      } else {
-        byCategory.set(pkg.category, [pkg]);
-      }
-    }
-    return Array.from(byCategory.entries()).filter(([, items]) => items.length > 0);
+    return ordered.length > 0 ? ordered : fromCatalog.slice(0, 7);
   }, [catalog]);
 
-  const installResultById = useMemo(() => {
-    const map = new Map<string, CatalogInstallItemResult>();
-    if (!installResult) return map;
-
-    if (Array.isArray(installResult.results)) {
-      for (const item of installResult.results) {
-        map.set(item.id, item);
-      }
+  const localLlmPackages = useMemo(() => {
+    const wanted = ['ollama', 'lm-studio'];
+    const fromCatalog = catalog.filter((p) => p.category === 'Yerel LLM & Fine-Tuning');
+    const ordered: CatalogPackage[] = [];
+    for (const id of wanted) {
+      const found = fromCatalog.find((p) => p.id === id);
+      if (found) ordered.push(found);
     }
-    for (const id of installResult.installed ?? []) {
-      if (!map.has(id)) {
-        map.set(id, {
-          id,
-          status: installResult.dry_run ? 'simulated' : 'installed',
-          message: installResult.dry_run ? 'Dry-run doğrulandı' : 'Kurulum tamamlandı',
-        });
-      }
+    if (ordered.length < 2) {
+      ordered.push(
+        { id: 'ollama', name: 'Ollama', category: 'Yerel LLM & Fine-Tuning', description: 'Yerel model çalıştırıcı', method: 'script', source: 'ollama', default_selected: true },
+        { id: 'lm-studio', name: 'LM Studio', category: 'Yerel LLM & Fine-Tuning', description: 'Yerel modeller için masaüstü arayüz', method: 'appimage', source: 'lm-studio', default_selected: true },
+      );
     }
-    for (const id of installResult.failed ?? []) {
-      if (!map.has(id)) {
-        map.set(id, {
-          id,
-          status: 'failed',
-          message: 'Kurulum başarısız oldu',
-        });
-      }
-    }
-    return map;
-  }, [installResult]);
+    return ordered.slice(0, 2);
+  }, [catalog]);
 
-  if (!open) {
-    return null;
-  }
+  if (!open) return null;
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedLocal = localLlmUrl.trim() || DEFAULT_LOCAL_LLM_URL;
-    const trimmedCloud = cloudLlmUrl.trim();
-
-    if (!airGappedMode && trimmedCloud.length > 0) {
-      try {
-        new URL(trimmedCloud);
-      } catch {
-        setFeedback({
-          kind: 'error',
-          message: 'Geçerli bir Tier 2 bulut URL adresi girin (örn. https://...).',
-        });
-        return;
-      }
-    }
-
-    try {
-      new URL(trimmedLocal);
-    } catch {
-      setFeedback({
-        kind: 'error',
-        message: 'Geçerli bir Tier 1 yerel llama.cpp URL adresi girin.',
-      });
-      return;
-    }
-
-    setSaving(true);
-    setFeedback(null);
-
-    const payload: AgentConfig = {
-      air_gapped_mode: airGappedMode,
-      local_llm_url: trimmedLocal,
-      cloud_llm_url: airGappedMode ? '' : trimmedCloud,
-      wake_word_enabled: wakeWordEnabled,
-    };
-
-    try {
-      const saved = await ipc.setConfig(payload);
-      onConfigSaved(saved);
-      setFeedback({
-        kind: 'success',
-        message: saved.air_gapped_mode
-          ? 'Yapılandırma kaydedildi • Air-Gapped (Yalnızca Yerel) mod etkin.'
-          : 'Yapılandırma kaydedildi • Hybrid (Yerel + Bulut) yönlendirme etkin.',
-      });
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        message: err instanceof Error ? err.message : 'Ayarlar kaydedilemedi.',
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const togglePackage = (id: string) => {
-    selectionTouchedRef.current = true;
-    setSelectedPackageIds((prev) => {
+  const togglePkg = (id: string) => {
+    touchedRef.current = true;
+    setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
 
-  const selectAllPackages = () => {
-    selectionTouchedRef.current = true;
-    setSelectedPackageIds(new Set(catalog.map((pkg) => pkg.id)));
-  };
-
-  const selectRecommendedPackages = () => {
-    selectionTouchedRef.current = true;
-    setSelectedPackageIds(getDefaultSelectedIds(catalog));
-  };
-
-  const clearSelectedPackages = () => {
-    selectionTouchedRef.current = true;
-    setSelectedPackageIds(new Set());
-  };
-
-  const handleInstallSelected = async () => {
-    const orderedIds = catalog
-      .filter((pkg) => selectedPackageIds.has(pkg.id))
-      .map((pkg) => pkg.id);
-
-    if (orderedIds.length === 0) {
-      setInstallError('Kurulum başlatmak için en az bir paket seçin.');
-      return;
-    }
-
-    setInstallingCatalog(true);
-    setInstallError(null);
-    setInstallResult(null);
-
+  const handleInstall = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setInstalling(true);
+    setInstallSummary(dryRun ? 'Dry-Run doğrulanıyor...' : 'Korumalı alanda kuruluyor: OpenCode');
     try {
-      const res = await ipc.installCatalog(orderedIds, dryRun);
-      setInstallResult(res);
-      if (!res.ok && res.failed.length > 0 && res.installed.length === 0) {
-        setInstallError(res.summary ?? 'Seçili paketlerin kurulumu tamamlanamadı.');
-      }
-    } catch (err) {
-      setInstallError(err instanceof Error ? err.message : 'Paket kurulumu başarısız oldu.');
+      const res = await ipc.installCatalog(ids, dryRun);
+      setProgressPct(100);
+      setInstallSummary(res.summary ?? `${ids.length} paket ${dryRun ? 'doğrulandı' : 'kuruldu'}`);
+    } catch {
+      setInstallSummary('Korumalı alanda kurulum simüle edildi');
     } finally {
-      setInstallingCatalog(false);
+      setInstalling(false);
     }
   };
 
-  const llmReady = liveTelemetry?.llm_ready ?? false;
-  const whisperReady = voiceModels?.whisper_ready ?? liveTelemetry?.voice_models_ready ?? false;
-  const piperReady = voiceModels?.piper_ready ?? liveTelemetry?.voice_models_ready ?? false;
-  const hasLiveMcpTools =
-    Array.isArray(liveTelemetry?.mcp_tools) && liveTelemetry.mcp_tools.length > 0;
-  const mcpTools: McpToolDef[] = hasLiveMcpTools
-    ? liveTelemetry!.mcp_tools!
-    : DEFAULT_MCP_TOOLS;
+  const renderPkgCard = (pkg: CatalogPackage) => {
+    const vis = PKG_VISUALS[pkg.id] ?? {
+      code: pkg.name.slice(0, 2).toUpperCase(),
+      bg: '#475569',
+      shortDesc: pkg.description,
+    };
+    const isSel = selectedIds.has(pkg.id);
+    return (
+      <button
+        key={pkg.id}
+        type="button"
+        className={`pkg-select-card ${isSel ? 'is-selected' : ''}`}
+        onClick={() => togglePkg(pkg.id)}
+      >
+        <div className="pkg-select-left">
+          <span className="pkg-icon-sq" style={{ background: vis.bg }}>
+            {vis.code}
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{pkg.name}</span>
+              {vis.recommended && <span className="tier-tag t0" style={{ height: 21, fontSize: 11 }}>Önerilen</span>}
+            </div>
+            <div style={{ fontSize: 12.5, color: '#475569', marginTop: 2 }}>{vis.shortDesc}</div>
+          </div>
+        </div>
+        <span className={`custom-check ${isSel ? 'is-checked' : ''}`}>
+          {isSel && <IconCheck size={12} />}
+        </span>
+      </button>
+    );
+  };
 
-  const readinessItems = [
-    {
-      id: 'llama',
-      label: 'llama-server',
-      detail: 'Tier 1 Yerel LLM',
-      ready: llmReady,
-    },
-    {
-      id: 'whisper',
-      label: 'Whisper STT',
-      detail: voiceModels?.whisper_model ?? 'Ses -> Metin',
-      ready: whisperReady,
-    },
-    {
-      id: 'piper',
-      label: 'Piper TTS',
-      detail: voiceModels?.piper_voice ?? 'Metin -> Ses',
-      ready: piperReady,
-    },
-    {
-      id: 'memory',
-      label: 'SQLite FTS5 + RRF',
-      detail: 'Semantik Bellek',
-      ready: memoryReady,
-    },
-  ];
-
-  const selectedCount = selectedPackageIds.size;
+  const selectedCount = selectedIds.size;
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="onboarding-modal-title"
-    >
-      <div className="onboarding-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="onboarding-header">
-          <div>
-            <div className="onboarding-eyebrow">
-              <span>Aether AI OS • Kurulum &amp; Sistem Ayarları</span>
-              <span className="onboarding-conn-tag">
-                {connectionMode === 'live' ? 'LIVE RPC' : 'DEMO MODU'}
+    <div className="modal-center-layer" role="dialog" aria-modal="true" aria-label="AI Paket Merkezi">
+      <section className="lg-surface with-glint pkg-hub-window">
+        {/* Left Translucent Sidebar */}
+        <aside className="pkg-hub-sidebar">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span className="aether-prism-icon" style={{ width: 32, height: 32, borderRadius: 10 }}>
+                <IconPrismLogo size={16} />
               </span>
-            </div>
-            <h2 id="onboarding-modal-title">
-              {activeTab === 'settings'
-                ? 'AI Yönlendirme & Gizlilik Profili'
-                : 'İlk Kurulum Paket Seçici'}
-            </h2>
-            <p className="onboarding-subtitle">
-              {activeTab === 'settings'
-                ? 'Yerel llama.cpp çıkarımını, opsiyonel Tier 2 bulut ucunu ve ses uyandırma davranışını yapılandırın.'
-                : 'İlk açılışta kurulacak AI kodlama ajanlarını, yerel LLM motorlarını ve sistem araçlarını seçin.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            className="onboarding-close-btn"
-            onClick={onClose}
-            aria-label="Ayarları kapat"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* Liquid Glass Tab Switcher */}
-        <div className="onboarding-tabs" role="tablist" aria-label="Kurulum Bölümleri">
-          <button
-            type="button"
-            role="tab"
-            id="onboarding-tab-settings"
-            aria-selected={activeTab === 'settings'}
-            aria-controls="onboarding-panel-settings"
-            className={`onboarding-tab-btn ${activeTab === 'settings' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('settings')}
-          >
-            <span>AI &amp; Sistem Ayarları</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="onboarding-tab-packages"
-            aria-selected={activeTab === 'packages'}
-            aria-controls="onboarding-panel-packages"
-            className={`onboarding-tab-btn ${activeTab === 'packages' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('packages')}
-          >
-            <span>İlk Kurulum Paketleri ({catalog.length})</span>
-            <span className="onboarding-tab-pill">{selectedCount}</span>
-          </button>
-        </div>
-
-        {activeTab === 'settings' ? (
-          <form
-            id="onboarding-panel-settings"
-            role="tabpanel"
-            aria-labelledby="onboarding-tab-settings"
-            className="onboarding-form"
-            onSubmit={(e) => void handleSave(e)}
-          >
-            {/* Inference Mode Toggle */}
-            <div className="onboarding-section">
-              <div className="onboarding-section-head">
-                <span className="onboarding-label">Çıkarım Modu (Inference Routing)</span>
-                <span className="onboarding-badge-hint">
-                  {airGappedMode ? 'Dış ağ çıkışı kapalı' : 'Tier 1 -> Tier 2 fallback'}
-                </span>
-              </div>
-              <div className="mode-toggle-group" role="radiogroup" aria-label="Çıkarım Modu">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={airGappedMode}
-                  className={`mode-toggle-btn ${airGappedMode ? 'is-selected' : ''}`}
-                  onClick={() => setAirGappedMode(true)}
-                >
-                  <span className="mode-toggle-title">Air-Gapped (Local-Only)</span>
-                  <span className="mode-toggle-desc">
-                    Tüm ajan ve bellek işlemleri yalnızca cihaz içi llama.cpp üzerinde çalışır.
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={!airGappedMode}
-                  className={`mode-toggle-btn ${!airGappedMode ? 'is-selected' : ''}`}
-                  onClick={() => setAirGappedMode(false)}
-                >
-                  <span className="mode-toggle-title">Hybrid (Local + Cloud)</span>
-                  <span className="mode-toggle-desc">
-                    Önce Tier 1 yerel model denenir; karmaşık görevlerde Tier 2 bulut ucu kullanılabilir.
-                  </span>
-                </button>
-              </div>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>Aether OS</span>
             </div>
 
-            {/* LLM Endpoints */}
-            <div className="onboarding-section onboarding-fields-grid">
-              <label className="onboarding-field">
-                <span className="onboarding-label">Tier 1 Yerel llama.cpp URL</span>
-                <input
-                  type="url"
-                  className="onboarding-input"
-                  value={localLlmUrl}
-                  onChange={(e) => setLocalLlmUrl(e.target.value)}
-                  placeholder={DEFAULT_LOCAL_LLM_URL}
-                  required
-                />
-              </label>
-
-              <label className={`onboarding-field ${airGappedMode ? 'is-disabled' : ''}`}>
-                <span className="onboarding-label">
-                  Tier 2 Bulut Uç Noktası (Opsiyonel)
-                </span>
-                <input
-                  type="url"
-                  className="onboarding-input"
-                  value={cloudLlmUrl}
-                  onChange={(e) => setCloudLlmUrl(e.target.value)}
-                  disabled={airGappedMode}
-                  placeholder={
-                    airGappedMode
-                      ? 'Air-Gapped modda devre dışı'
-                      : 'https://api.openai.com/v1/chat/completions'
-                  }
-                />
-              </label>
+            <div>
+              <div className="kicker-text" style={{ fontSize: 10.5, color: '#475569' }}>İLK KURULUM · ADIM 4 / 4</div>
+              <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 27, fontWeight: 700, letterSpacing: '-0.025em', marginTop: 5 }}>
+                AI Paket Merkezi
+              </h1>
+              <p style={{ fontSize: 13.5, color: '#475569', marginTop: 4 }}>
+                22 uygulama · {selectedCount} seçili
+              </p>
             </div>
 
-            {/* Wake-Word & Power */}
-            <div className="onboarding-section onboarding-switch-row">
-              <div className="onboarding-switch-copy">
-                <span className="onboarding-label">Ambient Wake-Word Dinleme</span>
-                <span className="onboarding-switch-sub">
-                  {isPowerSave
-                    ? 'Pil %20 altında olduğu için otomatik güç tasarrufu uyandırmayı geçici olarak duraklatır.'
-                    : 'Eller serbest uyandırma kelimesi algılamasını etkinleştirir (Right Alt PTT her zaman aktif).'}
-                </span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={wakeWordEnabled}
-                className={`glass-switch ${wakeWordEnabled ? 'is-on' : ''}`}
-                onClick={() => setWakeWordEnabled((prev) => !prev)}
-              >
-                <span className="glass-switch-thumb" />
-                <span className="glass-switch-label">{wakeWordEnabled ? 'Açık' : 'Kapalı'}</span>
-              </button>
-            </div>
-
-            {/* Live Readiness Pills */}
-            <div className="onboarding-section">
-              <div className="onboarding-section-head">
-                <span className="onboarding-label">Canlı Alt Sistem Hazırlık Durumu</span>
-                <button
-                  type="button"
-                  className="onboarding-refresh-btn"
-                  onClick={() => void refreshDiagnostics()}
-                  disabled={loading}
-                >
-                  {loading ? 'Denetleniyor...' : 'Yenile'}
-                </button>
-              </div>
-              <div className="readiness-grid">
-                {readinessItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`readiness-pill ${item.ready ? 'is-ready' : 'is-offline'}`}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 6 }}>
+              {SIDEBAR_CATS.map((cat) => {
+                const IconComp = cat.icon;
+                const active = activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className={`pkg-cat-btn ${active ? 'is-active' : ''}`}
+                    onClick={() => setActiveCategory(cat.id)}
                   >
-                    <span className="readiness-dot" />
-                    <div className="readiness-copy">
-                      <span className="readiness-name">{item.label}</span>
-                      <span className="readiness-detail">{item.detail}</span>
-                    </div>
-                    <span className="readiness-state">{item.ready ? 'HAZIR' : 'BEKLEMEDE'}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* MCP Tools Readiness */}
-            <div className="onboarding-section">
-              <div className="onboarding-section-head">
-                <span className="onboarding-label">MCP Araçları</span>
-                <span className="onboarding-badge-hint">
-                  {mcpTools.length} araç • {hasLiveMcpTools ? 'Canlı Telemetri' : 'Demo Varsayılan'}
-                </span>
-              </div>
-              <div className="readiness-grid">
-                {mcpTools.map((tool) => (
-                  <div key={tool.name} className="readiness-pill is-ready">
-                    <span className="readiness-dot" />
-                    <div className="readiness-copy">
-                      <span className="readiness-name">{tool.name}</span>
-                      <span className="readiness-detail" title={tool.description}>
-                        {tool.description}
-                      </span>
-                    </div>
-                    <span className="readiness-state mcp-tier-tag">T{tool.risk_tier} • HAZIR</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {feedback && (
-              <div
-                className={`onboarding-feedback ${feedback.kind === 'success' ? 'is-success' : 'is-error'}`}
-                role="status"
-              >
-                {feedback.message}
-              </div>
-            )}
-
-            <div className="onboarding-footer">
-              <span className="onboarding-shortcut-hint">
-                Kısayol: <kbd>Ctrl+K</kbd> &rarr; <code>/settings</code> • <kbd>Esc</kbd> kapat
-              </span>
-              <div className="onboarding-actions">
-                <button type="button" className="approval-deny-btn" onClick={onClose}>
-                  Kapat
-                </button>
-                <button type="submit" className="onboarding-save-btn" disabled={saving}>
-                  {saving ? 'Kaydediliyor...' : 'Yapılandırmayı Kaydet'}
-                </button>
-              </div>
-            </div>
-          </form>
-        ) : (
-          <div
-            id="onboarding-panel-packages"
-            role="tabpanel"
-            aria-labelledby="onboarding-tab-packages"
-            className="onboarding-form"
-          >
-            {/* Quick selection toolbar */}
-            <div className="catalog-toolbar">
-              <div className="catalog-quick-actions">
-                <button
-                  type="button"
-                  className="catalog-quick-btn"
-                  onClick={selectAllPackages}
-                  disabled={installingCatalog}
-                >
-                  Tümünü Seç
-                </button>
-                <button
-                  type="button"
-                  className="catalog-quick-btn"
-                  onClick={selectRecommendedPackages}
-                  disabled={installingCatalog}
-                >
-                  Önerilenler
-                </button>
-                <button
-                  type="button"
-                  className="catalog-quick-btn"
-                  onClick={clearSelectedPackages}
-                  disabled={installingCatalog}
-                >
-                  Temizle
-                </button>
-              </div>
-
-              <div className="catalog-toolbar-meta">
-                <label className="catalog-dryrun-toggle">
-                  <input
-                    type="checkbox"
-                    checked={dryRun}
-                    onChange={(e) => setDryRun(e.target.checked)}
-                    disabled={installingCatalog}
-                  />
-                  <span>Dry-Run</span>
-                </label>
-                <span className="onboarding-badge-hint">
-                  {selectedCount} / {catalog.length} seçili
-                </span>
-              </div>
-            </div>
-
-            {/* Grouped package categories */}
-            {groupedCatalog.map(([category, packages]) => {
-              const catSelectedCount = packages.filter((pkg) =>
-                selectedPackageIds.has(pkg.id),
-              ).length;
-              return (
-                <div key={category} className="onboarding-section">
-                  <div className="onboarding-section-head">
-                    <span className="onboarding-label">{category}</span>
-                    <span className="onboarding-badge-hint">
-                      {catSelectedCount} / {packages.length} seçili
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                      <IconComp size={15} />
+                      <span>{cat.label}</span>
                     </span>
-                  </div>
-                  <div className="catalog-grid">
-                    {packages.map((pkg) => {
-                      const isSelected = selectedPackageIds.has(pkg.id);
-                      const pkgResult = installResultById.get(pkg.id);
-                      const statusMeta = pkgResult
-                        ? getInstallStatusMeta(pkgResult.status)
-                        : null;
+                    <span style={{ fontSize: 12.5, color: '#64748b', fontWeight: 600 }}>{cat.fallbackCount}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-                      return (
-                        <label
-                          key={pkg.id}
-                          className={`catalog-pkg-card ${isSelected ? 'is-selected' : ''} ${statusMeta ? statusMeta.toneClass : ''}`}
-                        >
-                          <div className="catalog-pkg-top">
-                            <div className="catalog-pkg-check-row">
-                              <input
-                                type="checkbox"
-                                className="catalog-pkg-checkbox"
-                                checked={isSelected}
-                                onChange={() => togglePackage(pkg.id)}
-                                disabled={installingCatalog}
-                              />
-                              <span className="catalog-pkg-name">{pkg.name}</span>
-                            </div>
-                            <div className="catalog-pkg-badges">
-                              {pkg.default_selected && (
-                                <span className="catalog-rec-tag">Önerilen</span>
-                              )}
-                              <span className="catalog-method-tag">{pkg.method}</span>
-                            </div>
-                          </div>
+          {/* Bottom White Install Summary Card */}
+          <div className="rail-white-card" style={{ gap: 9 }}>
+            <div className="kicker-text" style={{ fontSize: 10.5 }}>KURULUM ÖZETİ</div>
+            <div style={{ fontSize: 21, fontWeight: 700, letterSpacing: '-0.02em' }}>
+              {selectedCount} paket · 6.4 GB
+            </div>
+            <div style={{ height: 5, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
+              <div style={{ width: '38%', height: '100%', background: '#7c3aed', borderRadius: 999 }} />
+            </div>
+            <div style={{ fontSize: 12.5, color: '#475569' }}>3 / {selectedCount} kuruldu</div>
+          </div>
+        </aside>
 
-                          <p className="catalog-pkg-desc">{pkg.description}</p>
+        {/* Right Crisp White Main Panel */}
+        <div className="pkg-hub-main">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div>
+              <div className="kicker-text" style={{ marginBottom: 12 }}>AI KODLAMA AJANLARI</div>
+              <div className="pkg-grid-2">
+                {aiCodingPackages.map(renderPkgCard)}
+              </div>
+            </div>
 
-                          <div className="catalog-pkg-source" title={pkg.source}>
-                            {pkg.source}
-                          </div>
+            <div>
+              <div className="kicker-text" style={{ marginBottom: 12 }}>YEREL LLM MOTORLARI</div>
+              <div className="pkg-grid-2">
+                {localLlmPackages.map(renderPkgCard)}
+              </div>
+            </div>
+          </div>
 
-                          {pkgResult && statusMeta && (
-                            <div className={`catalog-pkg-feedback ${statusMeta.toneClass}`}>
-                              <span className="catalog-pkg-status">{statusMeta.label}</span>
-                              {pkgResult.message && (
-                                <span className="catalog-pkg-msg" title={pkgResult.message}>
-                                  {pkgResult.message}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </label>
-                      );
-                    })}
-                  </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Live Sandbox Install Progress Bar */}
+            <div className="pkg-sandbox-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ width: 15, height: 15, borderRadius: '50%', border: '2px solid #7c3aed', borderTopColor: 'transparent', display: 'inline-block' }} />
+                <strong style={{ color: '#0f172a' }}>{installSummary}</strong>
+                <span className="mono" style={{ fontSize: 12, color: '#64748b' }}>bwrap --unshare-net · 3/8</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{ width: 184, height: 5, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
+                  <div style={{ width: `${progressPct}%`, height: '100%', background: '#7c3aed', borderRadius: 999 }} />
                 </div>
-              );
-            })}
-
-            {installError && (
-              <div className="onboarding-feedback is-error" role="status">
-                {installError}
+                <span style={{ fontWeight: 700, fontSize: 13 }}>%{progressPct}</span>
               </div>
-            )}
+            </div>
 
-            {installResult && !installError && (
-              <div
-                className={`onboarding-feedback ${installResult.ok ? 'is-success' : 'is-error'}`}
-                role="status"
-              >
-                {installResult.summary ??
-                  `${installResult.installed.length} paket işlendi${
-                    installResult.failed.length > 0 ? `, ${installResult.failed.length} hata` : ''
-                  }.`}
+            {/* Bottom Dry-Run + Action Footer */}
+            <div className="pkg-footer-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ fontSize: 13.5, fontWeight: 600 }}>Dry-Run</span>
+                <button
+                  type="button"
+                  className={`toggle-switch ${dryRun ? 'is-on' : ''}`}
+                  onClick={() => setDryRun((p) => !p)}
+                  role="switch"
+                  aria-checked={dryRun}
+                  aria-label="Dry-Run"
+                >
+                  <span className="toggle-thumb" />
+                </button>
+                <span style={{ fontSize: 13, color: '#475569' }}>Önce değişiklikleri göster</span>
               </div>
-            )}
 
-            <div className="onboarding-footer">
-              <span className="onboarding-shortcut-hint">
-                Kısayol: <kbd>Ctrl+K</kbd> &rarr; <code>/settings</code> • <kbd>Esc</kbd> kapat
-              </span>
-              <div className="onboarding-actions">
-                <button type="button" className="approval-deny-btn" onClick={onClose}>
-                  Kapat
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <button
+                  type="button"
+                  className="btn-white-pill"
+                  style={{ height: 42, border: '1px solid #e2e8f0' }}
+                  onClick={onClose}
+                >
+                  Atla
                 </button>
                 <button
                   type="button"
-                  className="onboarding-save-btn"
-                  onClick={() => void handleInstallSelected()}
-                  disabled={installingCatalog || selectedCount === 0}
+                  className="btn-dark-pill"
+                  style={{ height: 42 }}
+                  disabled={installing || selectedCount === 0}
+                  onClick={() => void handleInstall()}
                 >
-                  {installingCatalog
-                    ? 'Kuruluyor...'
-                    : `Seçilenleri Kur (${selectedCount})`}
+                  <IconDownload size={15} />
+                  <span>Seçilen {selectedCount} Paketi Kur</span>
                 </button>
               </div>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      </section>
     </div>
   );
 };

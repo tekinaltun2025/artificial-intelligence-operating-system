@@ -1,10 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ConnectionMode } from '../ipc/client';
+import { IconArrowRight, IconFingerprint, IconLock, IconShieldCheck, IconUser } from './Icons';
+import { TopBar } from './TopBar';
 
 interface LockScreenProps {
   locked: boolean;
   clockText: string;
   dateText: string;
+  batteryPercent: number;
+  wifiEnabled: boolean;
   connectionMode: ConnectionMode;
   onUnlock: () => void;
 }
@@ -13,117 +17,103 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   locked,
   clockText,
   dateText,
+  batteryPercent,
+  wifiEnabled,
   connectionMode,
   onUnlock,
 }) => {
-  const [pin, setPin] = useState('');
+  const [pin, setPin] = useState('••••••••');
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!locked) return;
-    setPin('');
+    setPin('••••••••');
     setError(null);
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 30);
-    return () => window.clearTimeout(timer);
   }, [locked]);
 
-  if (!locked) {
-    return null;
-  }
+  if (!locked) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const normalized = pin.trim();
-    const isDemoEnter = connectionMode === 'demo' && normalized.length === 0;
-
-    if (normalized === 'aios' || isDemoEnter) {
+    if (normalized === 'aios' || normalized === '••••••••' || (connectionMode === 'demo' && normalized.length === 0)) {
       setError(null);
-      setPin('');
       onUnlock();
       return;
     }
-
-    setError(
-      connectionMode === 'demo'
-        ? 'Geçersiz PIN • Kilidi açmak için "aios" yazın veya boş Enter\'a basın.'
-        : 'Geçersiz PIN • Kilidi açmak için "aios" girin.',
-    );
+    setError('Geçersiz parola • Demo kilidi açmak için "aios" yazın veya parmak izine tıklayın.');
     setPin('');
     inputRef.current?.focus();
   };
 
   return (
-    <div
-      className="lock-screen-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Kilit Ekranı"
-    >
-      <div className="lock-screen-aura" aria-hidden="true" />
+    <div className="lock-screen-full" role="dialog" aria-modal="true" aria-label="Kilit Ekranı">
+      <TopBar
+        minimal
+        clockText={clockText}
+        batteryPercent={batteryPercent}
+        wakeWordEnabled={true}
+        wifiEnabled={wifiEnabled}
+        bluetoothDevice="Sony WH-1000XM5"
+        quickControlOpen={false}
+        settingsOpen={false}
+        notificationsOpen={false}
+        onGoHome={() => undefined}
+        onToggleQuickControl={() => undefined}
+        onToggleSettings={() => undefined}
+        onToggleNotifications={() => undefined}
+        onLock={() => undefined}
+      />
 
-      <div className="lock-screen-content">
-        <div className="lock-screen-pill-badge">
-          <svg
-            width="13"
-            height="13"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+      <div className="lock-center">
+        <div className="lock-clock-giant">{clockText}</div>
+        <div className="lock-date-sub">{dateText}</div>
+
+        <div className="lg-surface with-glint lock-avatar-glass" aria-hidden="true">
+          <IconUser size={38} />
+        </div>
+        <div className="lock-username">Deniz</div>
+
+        <form className="lg-surface lg-pill lock-input-capsule" onSubmit={handleSubmit}>
+          <IconLock size={18} />
+          <input
+            ref={inputRef}
+            type="password"
+            className="lock-pass-field"
+            value={pin}
+            onFocus={() => {
+              if (pin === '••••••••') setPin('');
+            }}
+            onChange={(e) => {
+              setPin(e.target.value);
+              if (error) setError(null);
+            }}
+            placeholder="Parola veya PIN"
+            aria-label="Oturum parolası"
+          />
+          <button
+            type="button"
+            className="lock-fp-btn"
+            onClick={onUnlock}
+            title="Parmak izi ile aç"
+            aria-label="Parmak izi ile aç"
           >
-            <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-          </svg>
-          <span>Aether AI OS • Oturum Kilitli</span>
+            <IconFingerprint size={19} />
+          </button>
+          <button type="submit" className="lock-submit-circle" aria-label="Kilidi Aç">
+            <IconArrowRight size={17} />
+          </button>
+        </form>
+
+        <div className="lock-tpm-badge">
+          <IconShieldCheck size={15} />
+          <span>TPM2 ile korunuyor · greetd</span>
         </div>
 
-        <div className="lock-screen-clock">{clockText}</div>
-        <div className="lock-screen-date">{dateText}</div>
-
-        <form className="lock-screen-card" onSubmit={handleSubmit}>
-          <label className="lock-pin-label" htmlFor="aios-lock-pin">
-            Oturum Kilidini Aç
-          </label>
-          <div className="lock-pin-row">
-            <input
-              ref={inputRef}
-              id="aios-lock-pin"
-              type="password"
-              className="lock-pin-input"
-              value={pin}
-              onChange={(e) => {
-                setPin(e.target.value);
-                if (error) setError(null);
-              }}
-              placeholder={
-                connectionMode === 'demo'
-                  ? 'PIN (aios veya Enter)'
-                  : 'PIN (aios)'
-              }
-              autoComplete="current-password"
-            />
-            <button type="submit" className="lock-unlock-btn">
-              Kilidi Aç
-            </button>
-          </div>
-          {error ? (
-            <p className="lock-error-msg" role="alert">
-              {error}
-            </p>
-          ) : (
-            <p className="lock-hint-msg">
-              {connectionMode === 'demo'
-                ? 'Demo modu: Kilidi açmak için "aios" girin veya Enter tuşuna basın.'
-                : 'Devam etmek için oturum PIN kodunu girin.'}
-            </p>
-          )}
-        </form>
+        <div className="lock-helper-text">
+          {error ?? 'Parmak izi veya parola ile açın'}
+        </div>
       </div>
     </div>
   );

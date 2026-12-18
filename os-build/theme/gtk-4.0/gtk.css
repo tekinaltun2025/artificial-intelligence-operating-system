@@ -1,0 +1,43 @@
+/* Aether AI OS — System-wide Light Liquid Glass GTK4 / libadwaita Overlay
+ * Ensures newly installed GTK4/libadwaita applications open in crisp daylight
+ * mode with Aether AI OS violet/obsidian tokens and frameless rounded styling.
+ */
+
+@define-color accent_bg_color #7c3aed;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #6d28d9;
+@define-color window_bg_color #f5f8ff;
+@define-color window_fg_color #0f172a;
+@define-color view_bg_color #ffffff;
+@define-color view_fg_color #0f172a;
+@define-color headerbar_bg_color rgba(255, 255, 255, 0.90);
+@define-color headerbar_fg_color #0f172a;
+@define-color headerbar_border_color rgba(15, 23, 42, 0.08);
+@define-color card_bg_color #ffffff;
+@define-color card_fg_color #0f172a;
+@define-color popover_bg_color rgba(255, 255, 255, 0.96);
+@define-color popover_fg_color #0f172a;
+@define-color dialog_bg_color #ffffff;
+@define-color dialog_fg_color #0f172a;
+@define-color sidebar_bg_color rgba(244, 248, 255, 0.92);
+@define-color sidebar_fg_color #0f172a;
+
+windowcontrols {
+  opacity: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+button.suggested-action {
+  background-color: #0f172a;
+  color: #ffffff;
+  border-radius: 999px;
+}
+
+scrollbar slider {
+  min-width: 5px;
+  min-height: 5px;
+  border-radius: 999px;
+  background-color: rgba(100, 116, 139, 0.30);
+}

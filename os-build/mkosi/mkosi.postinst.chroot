@@ -26,11 +26,23 @@ for unit in memoryd.service voiced.service os-agentd.service aios-bridge.service
   fi
 done
 
-# Stage labwc configuration for user aios
+# Stage labwc & Aether Light Liquid Glass theme configs for user aios
+if [[ -d /etc/skel/.config ]]; then
+  mkdir -p /home/aios/.config
+  cp -a /etc/skel/.config/. /home/aios/.config/
+fi
 if [[ -d /etc/aios/labwc ]]; then
   mkdir -p /home/aios/.config/labwc
   cp -a /etc/aios/labwc/. /home/aios/.config/labwc/
-  chown -R aios:aios /home/aios/.config
+fi
+chown -R aios:aios /home/aios/.config
+
+# Compile system-wide dconf light-theme defaults & font cache
+if command -v dconf >/dev/null 2>&1; then
+  dconf update 2>/dev/null || true
+fi
+if command -v fc-cache >/dev/null 2>&1; then
+  fc-cache -f 2>/dev/null || true
 fi
 
 # Configure Flathub Flatpak remote (skipped safely if offline)

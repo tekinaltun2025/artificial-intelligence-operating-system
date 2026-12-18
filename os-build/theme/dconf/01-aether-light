@@ -1,0 +1,14 @@
+# Aether AI OS — System-wide XDG Desktop Portal & GNOME/GTK Light Theme Defaults
+# Ensures all GTK, Electron, Chromium, Firefox, and Flatpak apps receive prefers-color-scheme: light.
+
+[org/gnome/desktop/interface]
+color-scheme='prefer-light'
+gtk-theme='Adwaita'
+icon-theme='Adwaita'
+font-name='Inter 10.5'
+document-font-name='Inter 11'
+monospace-font-name='JetBrains Mono 10'
+enable-animations=true
+
+[org/gnome/desktop/wm/preferences]
+button-layout=':'

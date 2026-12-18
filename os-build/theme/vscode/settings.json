@@ -1,0 +1,21 @@
+{
+  "workbench.colorTheme": "Default Light Modern",
+  "window.autoDetectColorScheme": false,
+  "window.titleBarStyle": "custom",
+  "window.customTitleBarVisibility": "never",
+  "window.menuBarVisibility": "toggle",
+  "editor.fontFamily": "'JetBrains Mono', 'DejaVu Sans Mono', monospace",
+  "editor.fontSize": 13.5,
+  "editor.fontLigatures": true,
+  "editor.smoothScrolling": true,
+  "workbench.colorCustomizations": {
+    "editor.background": "#ffffff",
+    "sideBar.background": "#f5f8ff",
+    "activityBar.background": "#f1f5ff",
+    "statusBar.background": "#f5f8ff",
+    "statusBar.foreground": "#0f172a",
+    "focusBorder": "#7c3aed",
+    "button.background": "#0f172a",
+    "button.foreground": "#ffffff"
+  }
+}

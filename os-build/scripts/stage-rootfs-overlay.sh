@@ -95,6 +95,7 @@ OS_RELEASE="${OS_BUILD_DIR}/branding/os-release"
 OS_ISSUE="${OS_BUILD_DIR}/branding/issue"
 SYSTEMD_DIR="${OS_BUILD_DIR}/systemd"
 SYSUPDATE_DIR="${OS_BUILD_DIR}/sysupdate"
+THEME_DIR="${OS_BUILD_DIR}/theme"
 
 APPARMOR_DIR="${OS_BUILD_DIR}/apparmor"
 APPARMOR_PROFILES=(
@@ -132,6 +133,16 @@ REQUIRED_FILES=(
   "${APPARMOR_DIR}/opt.aios.bin.aios-shell-host"
   "${SYSUPDATE_DIR}/10-aether-root.conf"
   "${SYSUPDATE_DIR}/20-aether-uki.conf"
+  "${THEME_DIR}/gtk-3.0/settings.ini"
+  "${THEME_DIR}/gtk-3.0/gtk.css"
+  "${THEME_DIR}/gtk-4.0/settings.ini"
+  "${THEME_DIR}/gtk-4.0/gtk.css"
+  "${THEME_DIR}/fontconfig/65-aether-fonts.conf"
+  "${THEME_DIR}/foot/foot.ini"
+  "${THEME_DIR}/vscode/settings.json"
+  "${THEME_DIR}/chrome/aether-light-policy.json"
+  "${THEME_DIR}/dconf/01-aether-light"
+  "${THEME_DIR}/dconf/user-profile"
 )
 
 for req in "${REQUIRED_FILES[@]}"; do
@@ -152,7 +163,19 @@ install -d -m 0755 \
   "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d" \
   "${STAGE_ROOT}/etc/greetd" \
   "${STAGE_ROOT}/usr/lib/systemd/user" \
-  "${STAGE_ROOT}/usr/lib/sysupdate.d"
+  "${STAGE_ROOT}/usr/lib/sysupdate.d" \
+  "${STAGE_ROOT}/etc/gtk-3.0" \
+  "${STAGE_ROOT}/etc/gtk-4.0" \
+  "${STAGE_ROOT}/etc/fonts/conf.d" \
+  "${STAGE_ROOT}/etc/xdg/foot" \
+  "${STAGE_ROOT}/etc/dconf/profile" \
+  "${STAGE_ROOT}/etc/dconf/db/local.d" \
+  "${STAGE_ROOT}/etc/opt/chrome/policies/managed" \
+  "${STAGE_ROOT}/etc/chromium/policies/managed" \
+  "${STAGE_ROOT}/etc/skel/.config/gtk-3.0" \
+  "${STAGE_ROOT}/etc/skel/.config/gtk-4.0" \
+  "${STAGE_ROOT}/etc/skel/.config/foot" \
+  "${STAGE_ROOT}/etc/skel/.config/Code/User"
 
 # 1. Compiled Rust daemon & shell-host binaries
 BINARIES=(voiced memoryd os-agentd aios-bridge aios-shell-host aetherctl aether-compositor)
@@ -198,6 +221,25 @@ done
 # 8. systemd-sysupdate A/B atomic update definitions
 install -m 0644 "${SYSUPDATE_DIR}/10-aether-root.conf" "${STAGE_ROOT}/usr/lib/sysupdate.d/10-aether-root.conf"
 install -m 0644 "${SYSUPDATE_DIR}/20-aether-uki.conf" "${STAGE_ROOT}/usr/lib/sysupdate.d/20-aether-uki.conf"
+
+# 9. System-wide Light Liquid Glass theme & Inter typography for 3rd-party GUI/CLI apps
+install -m 0644 "${THEME_DIR}/gtk-3.0/settings.ini" "${STAGE_ROOT}/etc/gtk-3.0/settings.ini"
+install -m 0644 "${THEME_DIR}/gtk-3.0/gtk.css" "${STAGE_ROOT}/etc/gtk-3.0/gtk.css"
+install -m 0644 "${THEME_DIR}/gtk-4.0/settings.ini" "${STAGE_ROOT}/etc/gtk-4.0/settings.ini"
+install -m 0644 "${THEME_DIR}/gtk-4.0/gtk.css" "${STAGE_ROOT}/etc/gtk-4.0/gtk.css"
+install -m 0644 "${THEME_DIR}/fontconfig/65-aether-fonts.conf" "${STAGE_ROOT}/etc/fonts/conf.d/65-aether-fonts.conf"
+install -m 0644 "${THEME_DIR}/foot/foot.ini" "${STAGE_ROOT}/etc/xdg/foot/foot.ini"
+install -m 0644 "${THEME_DIR}/dconf/user-profile" "${STAGE_ROOT}/etc/dconf/profile/user"
+install -m 0644 "${THEME_DIR}/dconf/01-aether-light" "${STAGE_ROOT}/etc/dconf/db/local.d/01-aether-light"
+install -m 0644 "${THEME_DIR}/chrome/aether-light-policy.json" "${STAGE_ROOT}/etc/opt/chrome/policies/managed/aether-light-policy.json"
+install -m 0644 "${THEME_DIR}/chrome/aether-light-policy.json" "${STAGE_ROOT}/etc/chromium/policies/managed/aether-light-policy.json"
+
+install -m 0644 "${THEME_DIR}/gtk-3.0/settings.ini" "${STAGE_ROOT}/etc/skel/.config/gtk-3.0/settings.ini"
+install -m 0644 "${THEME_DIR}/gtk-3.0/gtk.css" "${STAGE_ROOT}/etc/skel/.config/gtk-3.0/gtk.css"
+install -m 0644 "${THEME_DIR}/gtk-4.0/settings.ini" "${STAGE_ROOT}/etc/skel/.config/gtk-4.0/settings.ini"
+install -m 0644 "${THEME_DIR}/gtk-4.0/gtk.css" "${STAGE_ROOT}/etc/skel/.config/gtk-4.0/gtk.css"
+install -m 0644 "${THEME_DIR}/foot/foot.ini" "${STAGE_ROOT}/etc/skel/.config/foot/foot.ini"
+install -m 0644 "${THEME_DIR}/vscode/settings.json" "${STAGE_ROOT}/etc/skel/.config/Code/User/settings.json"
 
 # Verification manifest
 format_size() {

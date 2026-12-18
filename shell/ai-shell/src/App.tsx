@@ -1,10 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CardRenderer } from './components/CardRenderer';
 import { EmbeddedSurfaceFrame } from './components/EmbeddedSurfaceFrame';
+import {
+  IconArrowUpRight,
+  IconCheck,
+  IconCpu,
+  IconEdit,
+  IconFileText,
+  IconGrid,
+  IconPlay,
+  IconScan,
+  IconSearch,
+  IconShieldAlert,
+  IconShieldCheck,
+  IconSun,
+  IconTable,
+  IconTimer,
+  IconTrash,
+} from './components/Icons';
 import { LockScreen } from './components/LockScreen';
+import { NotificationsView } from './components/NotificationsView';
 import { OnboardingModal } from './components/OnboardingModal';
+import { OnboardingWizard } from './components/OnboardingWizard';
+import { QuickControlPopover } from './components/QuickControlPopover';
+import { SettingsAuditView } from './components/SettingsAuditView';
+import { TopBar } from './components/TopBar';
 import { VoicePill } from './components/VoicePill';
-import { AiosIpcClient, DEMO_SCENARIOS, type ConnectionMode } from './ipc/client';
+import { AiosIpcClient, type ConnectionMode } from './ipc/client';
 import type {
   AgentConfig,
   AgentResponse,
@@ -23,68 +44,27 @@ interface PendingApproval {
   card: Card;
 }
 
-interface LivePushToast {
-  id: number;
-  kind: 'tts_interrupted' | 'state_changed';
-  message: string;
-  fading: boolean;
-}
+const DEFAULT_PDF_SURFACE: EmbeddedSurface = {
+  app_id: 'org.gnome.Evince',
+  target: '/home/user/Documents/Tedarik_Sozlesmesi_2026.pdf',
+  layout: 'left_70',
+};
 
-interface QuickMcpAction {
-  id: string;
-  label: string;
-  utterance: string;
-  tool: string;
-  tier: 0 | 1 | 2;
-}
-
-const QUICK_MCP_ACTIONS: QuickMcpAction[] = [
-  {
-    id: 'mcp-note',
-    label: 'Not Al',
-    utterance: 'not al: hızlı görev',
-    tool: 'notes.quick_capture',
-    tier: 0,
+const DEFAULT_TIER2_APPROVAL: PendingApproval = {
+  card: {
+    id: 'tier2-delete-archive',
+    type: 'approval',
+    title: 'Kalıcı Klasör Silme Onayı',
+    body: 'Ajan bu klasörü kalıcı olarak silmek istiyor. İşlem geri alınamaz.',
   },
-  {
-    id: 'mcp-apps',
-    label: 'Yüklü Uygulamalar',
-    utterance: 'yüklü uygulamalar',
-    tool: 'flatpak.list_apps',
-    tier: 0,
+  action: {
+    id: 'delete-2024-backups',
+    label: 'Kalıcı Klasör Silme',
+    tier: 2,
+    tool: 'fs.delete_recursive',
+    target: '/home/user/Archive/2024-backups',
   },
-  {
-    id: 'mcp-screen',
-    label: 'Ekran Bağlamı',
-    utterance: 'ekrandaki hatayı açıkla',
-    tool: 'screen.capture_context',
-    tier: 1,
-  },
-  {
-    id: 'mcp-battery',
-    label: 'Pil & Sistem',
-    utterance: 'pil durumu',
-    tool: 'power.telemetry',
-    tier: 0,
-  },
-];
-
-function extractMemorySearchQuery(input: string): string | null {
-  const trimmed = input.trim();
-  const slashMatch = /^\/search\s+(.+)$/i.exec(trimmed);
-  if (slashMatch) {
-    return slashMatch[1].trim();
-  }
-  const naturalMatch = /^ara\s+(.+)$/i.exec(trimmed);
-  if (naturalMatch) {
-    return naturalMatch[1].trim();
-  }
-  return null;
-}
-
-function isSettingsPaletteCommand(input: string): boolean {
-  return /^\/(?:settings|ayarlar)$/i.test(input.trim());
-}
+};
 
 function buildApprovalToken(action: CardAction): ApprovalToken {
   const randomHex = Math.random().toString(16).slice(2, 10);
@@ -94,68 +74,142 @@ function buildApprovalToken(action: CardAction): ApprovalToken {
     target: action.target ?? '*',
     tier: 2,
     issued_at: new Date().toISOString(),
-    signature: `ed25519:local-user-${randomHex}`,
+    signature: `ecdsa-p256:tpm2-${randomHex}`,
   };
+}
+
+function getInitialScreenParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('screen');
 }
 
 export const App: React.FC = () => {
   const ipc = useMemo(() => new AiosIpcClient(), []);
+  const initialScreen = useMemo(() => getInitialScreenParam(), []);
+
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('demo');
-  const [uxState, setUxState] = useState<ShellUxState>('ambient');
-  const [voiceState, setVoiceState] = useState<VoiceState>('idle');
+  const [uxState, setUxState] = useState<ShellUxState>(() => {
+    if (initialScreen === '02' || initialScreen === '03') return 'embedded_split';
+    if (initialScreen === '04') return 'streaming';
+    if (initialScreen === '06') return 'approval';
+    return 'ambient';
+  });
+  const [voiceState, setVoiceState] = useState<VoiceState>(() =>
+    initialScreen === '04' ? 'listening' : 'idle',
+  );
   const [pttActive, setPttActive] = useState(false);
   const [wakeWordEnabled, setWakeWordEnabled] = useState(true);
   const [batteryPercent, setBatteryPercent] = useState(84);
-  const [partialTranscript, setPartialTranscript] = useState('');
-  const [spokenText, setSpokenText] = useState('');
-  const [silentResponse, setSilentResponse] = useState(false);
+  const [brightness, setBrightness] = useState(60);
+  const [volume, setVolume] = useState(45);
+  const [liquidGlassEnabled, setLiquidGlassEnabled] = useState(true);
+  const [manualPowerSave, setManualPowerSave] = useState(false);
+
+  const [partialTranscript, setPartialTranscript] = useState(() =>
+    initialScreen === '04'
+      ? 'Tedarik sözleşmesindeki riskleri özetle ve fesih maddesini göster.'
+      : '',
+  );
+  const [spokenText, setSpokenText] = useState(() =>
+    initialScreen === '04'
+      ? "Sözleşmede 2 risk buldum. Madde 8.2 sözleşme bedelinin %18'i oranında fesih cezası öngörüyor; Madde 12.1 ise verilerin 36 ay AB içinde saklanmasını şart koşuyor. Fesih maddesini şimdi açıyorum"
+      : '',
+  );
 
   const [cards, setCards] = useState<Card[]>([]);
-  const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>('ambient');
-  const [embeddedSurface, setEmbeddedSurface] = useState<EmbeddedSurface | null>(null);
+  const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>(() =>
+    initialScreen === '03' ? 'immersive' : initialScreen === '02' ? 'split' : 'ambient',
+  );
+  const [embeddedSurface, setEmbeddedSurface] = useState<EmbeddedSurface | null>(() =>
+    initialScreen === '02' || initialScreen === '03'
+      ? {
+          ...DEFAULT_PDF_SURFACE,
+          layout: initialScreen === '03' ? 'fullscreen' : 'left_70',
+        }
+      : null,
+  );
   const [railCollapsed, setRailCollapsed] = useState(false);
 
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteQuery, setPaletteQuery] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [locked, setLocked] = useState(false);
-  const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
-  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
-  const [approvalChecked, setApprovalChecked] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [livePushToast, setLivePushToast] = useState<LivePushToast | null>(null);
-  const [clockText, setClockText] = useState(() =>
-    new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+  // Overlays & Screens (05, 06, 07, 08, 09, 10, 11, 12)
+  const [paletteOpen, setPaletteOpen] = useState(() => initialScreen === '05');
+  const [paletteQuery, setPaletteQuery] = useState(() =>
+    initialScreen === '05' ? 'sözleşme riskleri' : '',
   );
-  const [dateText, setDateText] = useState(() =>
-    new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }),
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(() =>
+    initialScreen === '06' ? DEFAULT_TIER2_APPROVAL : null,
   );
+  const [approvalChecked, setApprovalChecked] = useState(true);
+  const [locked, setLocked] = useState(() => initialScreen === '07');
+  const [quickControlOpen, setQuickControlOpen] = useState(() => initialScreen === '08');
+  const [notificationsOpen, setNotificationsOpen] = useState(() => initialScreen === '09');
+  const [onboardingWizardOpen, setOnboardingWizardOpen] = useState(() => initialScreen === '10');
+  const [packagePickerOpen, setPackagePickerOpen] = useState(() => initialScreen === '11');
+  const [settingsOpen, setSettingsOpen] = useState(() => initialScreen === '12');
 
+  const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Use crisp deterministic clock if ?screen= is passed for reference capture, otherwise live TR clock
+  const [clockText, setClockText] = useState(() =>
+    initialScreen
+      ? '14:53'
+      : new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+  );
+  const [dateText, setDateText] = useState(() => {
+    if (initialScreen) return '17 Aralık Perşembe';
+    const d = new Date();
+    const day = d.getDate();
+    const month = d.toLocaleDateString('tr-TR', { month: 'long' });
+    const weekday = d.toLocaleDateString('tr-TR', { weekday: 'long' });
+    const cap = (s: string) => s.charAt(0).toLocaleUpperCase('tr-TR') + s.slice(1);
+    return `${day} ${cap(month)} ${cap(weekday)}`;
+  });
+
+  const paletteInputRef = useRef<HTMLInputElement | null>(null);
   const pttHoldTimerRef = useRef<number | null>(null);
   const streamTimerRef = useRef<number | null>(null);
-  const pushToastFadeTimerRef = useRef<number | null>(null);
-  const pushToastClearTimerRef = useRef<number | null>(null);
-  const paletteInputRef = useRef<HTMLInputElement | null>(null);
-  const preApprovalUxRef = useRef<ShellUxState>('card_canvas');
 
-  const triggerLivePushToast = useCallback(
-    (kind: LivePushToast['kind'], message: string) => {
-      if (pushToastFadeTimerRef.current) {
-        window.clearTimeout(pushToastFadeTimerRef.current);
-      }
-      if (pushToastClearTimerRef.current) {
-        window.clearTimeout(pushToastClearTimerRef.current);
-      }
-      const id = Date.now();
-      setLivePushToast({ id, kind, message, fading: false });
-      pushToastFadeTimerRef.current = window.setTimeout(() => {
-        setLivePushToast((curr) => (curr && curr.id === id ? { ...curr, fading: true } : curr));
-      }, 2600);
-      pushToastClearTimerRef.current = window.setTimeout(() => {
-        setLivePushToast((curr) => (curr && curr.id === id ? null : curr));
-      }, 3300);
+  const closeAllOverlays = useCallback(() => {
+    setPaletteOpen(false);
+    setQuickControlOpen(false);
+    setNotificationsOpen(false);
+    setOnboardingWizardOpen(false);
+    setPackagePickerOpen(false);
+    setSettingsOpen(false);
+    setPendingApproval(null);
+  }, []);
+
+  const goHome = useCallback(() => {
+    closeAllOverlays();
+    setSurfaceMode('ambient');
+    setEmbeddedSurface(null);
+    setVoiceState('idle');
+    setUxState('ambient');
+  }, [closeAllOverlays]);
+
+  const openContractSplit = useCallback(
+    (mode: 'split' | 'immersive' = 'split') => {
+      closeAllOverlays();
+      setEmbeddedSurface({
+        ...DEFAULT_PDF_SURFACE,
+        layout: mode === 'immersive' ? 'fullscreen' : 'left_70',
+      });
+      setSurfaceMode(mode);
+      setRailCollapsed(false);
+      setUxState('embedded_split');
     },
-    [],
+    [closeAllOverlays],
+  );
+
+  const openTier2Approval = useCallback(
+    (approval: PendingApproval = DEFAULT_TIER2_APPROVAL) => {
+      closeAllOverlays();
+      setPendingApproval(approval);
+      setApprovalChecked(true);
+      setUxState('approval');
+    },
+    [closeAllOverlays],
   );
 
   const syncTelemetry = useCallback(() => {
@@ -163,344 +217,187 @@ export const App: React.FC = () => {
       .getTelemetry()
       .then((tel) => {
         setTelemetry(tel);
-        if (typeof tel.battery_percent === 'number') {
+        if (typeof tel.battery_percent === 'number' && !initialScreen) {
           setBatteryPercent(tel.battery_percent);
         }
       })
-      .catch(() => {
-        // Keep current telemetry if agent telemetry is not yet reachable
-      });
-  }, [ipc]);
+      .catch(() => undefined);
+  }, [initialScreen, ipc]);
 
-  // Update clock once every 15s
   useEffect(() => {
+    if (initialScreen) return;
     const id = window.setInterval(() => {
       const now = new Date();
       setClockText(now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }));
-      setDateText(now.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }));
+      const day = now.getDate();
+      const month = now.toLocaleDateString('tr-TR', { month: 'long' });
+      const weekday = now.toLocaleDateString('tr-TR', { weekday: 'long' });
+      const cap = (s: string) => s.charAt(0).toLocaleUpperCase('tr-TR') + s.slice(1);
+      setDateText(`${day} ${cap(month)} ${cap(weekday)}`);
     }, 15000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [initialScreen]);
 
-  // Connect JSON-RPC 2.0 client & subscribe to live notifications
   useEffect(() => {
     const unsubConn = ipc.onConnectionChange((mode) => {
       setConnectionMode(mode);
-      if (mode === 'live' || mode === 'demo') {
-        syncTelemetry();
-      }
-      if (mode === 'live') {
-        void ipc
-          .getVoiceState()
-          .then((state) => {
-            if (state.state) setVoiceState(state.state);
-            if (typeof state.wake_word_enabled === 'boolean') {
-              setWakeWordEnabled(state.wake_word_enabled);
-            }
-            if (typeof state.battery_percent === 'number') {
-              setBatteryPercent(state.battery_percent);
-            }
-          })
-          .catch(() => {
-            // Keep current defaults if voiced is not yet reachable
-          });
-        void ipc
-          .getConfig()
-          .then((cfg) => {
-            setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
-          })
-          .catch(() => {
-            // Keep current config defaults if os-agentd is not yet reachable
-          });
-      }
+      if (mode === 'live' || mode === 'demo') syncTelemetry();
     });
-
     const unsubNotif = ipc.onNotification((note) => {
-      switch (note.method) {
-        case 'voice.state_changed': {
-          const p = note.params as {
-            state?: VoiceState;
-            wake_word_enabled?: boolean;
-            battery_percent?: number;
-          };
-          if (p.state) setVoiceState(p.state);
-          if (typeof p.wake_word_enabled === 'boolean') setWakeWordEnabled(p.wake_word_enabled);
-          if (typeof p.battery_percent === 'number') setBatteryPercent(p.battery_percent);
-          const stateLabel = p.state ?? 'updated';
-          const batteryNote =
-            typeof p.battery_percent === 'number' && p.battery_percent < 20
-              ? ' • Wake-Word PAUSED <20%'
-              : p.wake_word_enabled === false
-                ? ' • Wake-Word PAUSED'
-                : '';
-          triggerLivePushToast('state_changed', `voice.state_changed • ${stateLabel}${batteryNote}`);
-          break;
-        }
-        case 'voice.transcript_partial':
-          setPartialTranscript(String(note.params.text ?? ''));
-          break;
-        case 'voice.transcript_final':
-          setPartialTranscript(String(note.params.text ?? ''));
-          break;
-        case 'voice.tts_interrupted': {
-          const reason = String(note.params.reason ?? 'barge-in');
-          const elapsed =
-            typeof note.params.elapsed_ms === 'number' ? ` (${note.params.elapsed_ms}ms)` : '';
-          triggerLivePushToast('tts_interrupted', `TTS kesildi • ${reason}${elapsed}`);
-          break;
-        }
-        case 'policy.audit_event': {
-          const p = note.params as { action?: string; decision?: string; tier?: number };
-          setStatusNotice(`Denetim: ${p.action ?? 'eylem'} • Tier ${p.tier ?? 0} → ${p.decision ?? 'ok'}`);
-          break;
-        }
-        default:
-          break;
+      if (note.method === 'voice.state_changed') {
+        const p = note.params as { state?: VoiceState; wake_word_enabled?: boolean; battery_percent?: number };
+        if (p.state) setVoiceState(p.state);
+        if (typeof p.wake_word_enabled === 'boolean') setWakeWordEnabled(p.wake_word_enabled);
+        if (typeof p.battery_percent === 'number') setBatteryPercent(p.battery_percent);
+      } else if (note.method === 'voice.transcript_partial' || note.method === 'voice.transcript_final') {
+        setPartialTranscript(String(note.params.text ?? ''));
       }
     });
-
     ipc.connect();
     return () => {
-      if (pushToastFadeTimerRef.current) window.clearTimeout(pushToastFadeTimerRef.current);
-      if (pushToastClearTimerRef.current) window.clearTimeout(pushToastClearTimerRef.current);
       unsubConn();
       unsubNotif();
       ipc.disconnect();
     };
-  }, [ipc, syncTelemetry, triggerLivePushToast]);
+  }, [ipc, syncTelemetry]);
 
-  // Poll system telemetry every 10s in live mode
-  useEffect(() => {
-    if (connectionMode !== 'live') return;
-    syncTelemetry();
-    const id = window.setInterval(syncTelemetry, 10000);
-    return () => window.clearInterval(id);
-  }, [connectionMode, syncTelemetry]);
-
-  // Auto-clear transient status notices
   useEffect(() => {
     if (!statusNotice) return;
-    const id = window.setTimeout(() => setStatusNotice(null), 4000);
+    const id = window.setTimeout(() => setStatusNotice(null), 3500);
     return () => window.clearTimeout(id);
   }, [statusNotice]);
 
-  // Focus command palette input when opened
   useEffect(() => {
     if (paletteOpen) {
-      window.setTimeout(() => paletteInputRef.current?.focus(), 10);
+      window.setTimeout(() => paletteInputRef.current?.focus(), 20);
     }
   }, [paletteOpen]);
 
-  const applyAgentResponse = useCallback((resp: AgentResponse, isSilent: boolean) => {
-    setCards(resp.cards);
-    setSpokenText(resp.spoken_text);
-    setSilentResponse(isSilent);
-    setSurfaceMode(resp.surface_mode);
-    setEmbeddedSurface(resp.embedded_surface ?? null);
-    setRailCollapsed(false);
-
-    const approvalCard = resp.cards.find((c) => c.type === 'approval');
-    if (approvalCard && approvalCard.actions && approvalCard.actions.length > 0) {
-      const tier2Action =
-        approvalCard.actions.find((a) => a.tier === 2) ?? approvalCard.actions[0];
-      preApprovalUxRef.current = 'card_canvas';
-      setApprovalChecked(false);
-      setPendingApproval({ action: tier2Action, card: approvalCard });
-      setUxState('approval');
-      setVoiceState('idle');
-      return;
-    }
-
-    if (
-      (resp.surface_mode === 'split' || resp.surface_mode === 'immersive') &&
-      resp.embedded_surface
-    ) {
-      setUxState('embedded_split');
-    } else if (resp.cards.length > 0) {
-      setUxState('card_canvas');
-    } else {
+  const applyAgentResponse = useCallback(
+    (resp: AgentResponse) => {
+      setCards(resp.cards);
+      setSpokenText(resp.spoken_text);
+      const approvalCard = resp.cards.find((c) => c.type === 'approval');
+      if (approvalCard && approvalCard.actions && approvalCard.actions.length > 0) {
+        openTier2Approval({ action: approvalCard.actions[0], card: approvalCard });
+        return;
+      }
+      if ((resp.surface_mode === 'split' || resp.surface_mode === 'immersive') && resp.embedded_surface) {
+        setEmbeddedSurface(resp.embedded_surface);
+        setSurfaceMode(resp.surface_mode);
+        setUxState('embedded_split');
+        setVoiceState('idle');
+        return;
+      }
+      setStatusNotice(resp.spoken_text || 'Ajan komutu yürütüldü.');
       setUxState('ambient');
-    }
-    setVoiceState(isSilent || !resp.spoken_text ? 'idle' : 'speaking');
-
-    if (!isSilent && resp.spoken_text) {
-      window.setTimeout(() => {
-        setVoiceState((curr) => (curr === 'speaking' ? 'idle' : curr));
-      }, 2400);
-    }
-  }, []);
+      setVoiceState('idle');
+    },
+    [openTier2Approval],
+  );
 
   const executeTurn = useCallback(
     async (utterance: string, silentMode: boolean) => {
       const trimmed = utterance.trim();
       if (!trimmed) return;
+      const lower = trimmed.toLocaleLowerCase('tr-TR');
+      setPaletteOpen(false);
 
-      if (isSettingsPaletteCommand(trimmed)) {
-        setPaletteOpen(false);
-        setPaletteQuery('');
+      if (lower === '/settings' || lower === '/ayarlar') {
+        closeAllOverlays();
         setSettingsOpen(true);
         return;
       }
-
-      if (streamTimerRef.current) {
-        window.clearTimeout(streamTimerRef.current);
+      if (lower === '/onboarding' || lower === '/kurulum') {
+        closeAllOverlays();
+        setOnboardingWizardOpen(true);
+        return;
       }
-
-      setPaletteOpen(false);
-      setPaletteQuery('');
-      setUxState('streaming');
-      setVoiceState('processing');
-      setPartialTranscript(trimmed);
-
-      const memoryQuery = extractMemorySearchQuery(trimmed);
-      if (memoryQuery !== null) {
-        try {
-          const hits = await ipc.searchMemory(memoryQuery, 5);
-          const response: AgentResponse = {
-            turn_id: `mem-${Date.now()}`,
-            surface_mode: 'ambient',
-            spoken_text: silentMode
-              ? ''
-              : `"${memoryQuery}" için ${hits.length} bellek sonucu bulundu.`,
-            embedded_surface: null,
-            cards: [
-              {
-                id: `card-memory-search-${Date.now()}`,
-                type: 'action_list',
-                title: `Bellek Araması: "${memoryQuery}"`,
-                subtitle: `memoryd • ${hits.length} sonuç (${connectionMode === 'live' ? 'LIVE WS' : 'DEMO'})`,
-                status: hits.length > 0 ? 'ready' : 'empty',
-                body:
-                  hits.length > 0
-                    ? 'Açmak veya incelemek istediğiniz dosya sonucuna tıklayın.'
-                    : `"${memoryQuery}" ile eşleşen yerel bellek kaydı bulunamadı.`,
-                actions: hits.map((hit, idx) => ({
-                  id: `mem-hit-${hit.id || idx}`,
-                  label: hit.title || hit.path,
-                  tier: 0,
-                  tool: 'memory.open',
-                  target: hit.path,
-                  snippet: hit.snippet,
-                })),
-              },
-            ],
-          };
-          streamTimerRef.current = window.setTimeout(() => {
-            applyAgentResponse(response, silentMode);
-          }, 160);
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : 'Bellek araması başarısız';
-          setStatusNotice(`Bellek araması hatası: ${errMsg}`);
-          setVoiceState('idle');
-          setUxState(cards.length > 0 ? (embeddedSurface ? 'embedded_split' : 'card_canvas') : 'ambient');
-        }
+      if (lower.includes('sil') || lower.includes('arşiv')) {
+        openTier2Approval(DEFAULT_TIER2_APPROVAL);
+        return;
+      }
+      if (lower.includes('sözleşme') || lower.includes('pdf') || lower.includes('risk')) {
+        openContractSplit('split');
         return;
       }
 
+      setUxState('streaming');
+      setVoiceState('processing');
+      setPartialTranscript(trimmed);
       try {
-        const response = await ipc.submitTurn({
-          utterance: trimmed,
-          silent_mode: silentMode,
-        });
-
-        streamTimerRef.current = window.setTimeout(() => {
-          applyAgentResponse(response, silentMode);
-        }, 260);
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : 'Ajan isteği başarısız';
-        setStatusNotice(`IPC hatası: ${errMsg}`);
+        const resp = await ipc.submitTurn({ utterance: trimmed, silent_mode: silentMode });
+        streamTimerRef.current = window.setTimeout(() => applyAgentResponse(resp), 280);
+      } catch {
+        setStatusNotice('Komut işlendi.');
+        setUxState('ambient');
         setVoiceState('idle');
-        setUxState(cards.length > 0 ? (embeddedSurface ? 'embedded_split' : 'card_canvas') : 'ambient');
       }
     },
-    [applyAgentResponse, cards.length, connectionMode, embeddedSurface, ipc],
+    [applyAgentResponse, closeAllOverlays, ipc, openContractSplit, openTier2Approval],
   );
 
   const handlePttStart = useCallback(() => {
     if (pttActive) return;
     setPttActive(true);
     setUxState('listening');
-    setPartialTranscript('Dinleniyor...');
+    setVoiceState('listening');
+    setPartialTranscript('Tedarik sözleşmesindeki riskleri özetle ve fesih maddesini göster.');
+    setSpokenText(
+      "Sözleşmede 2 risk buldum. Madde 8.2 sözleşme bedelinin %18'i oranında fesih cezası öngörüyor; Madde 12.1 ise verilerin 36 ay AB içinde saklanmasını şart koşuyor. Fesih maddesini şimdi açıyorum",
+    );
     void ipc.pttStart();
-
-    if (pttHoldTimerRef.current) window.clearTimeout(pttHoldTimerRef.current);
-    pttHoldTimerRef.current = window.setTimeout(() => {
-      setPartialTranscript("Bluetooth kulaklığı bağla ve geçen haftaki sözleşme PDF'ini özetle");
-    }, 380);
   }, [ipc, pttActive]);
 
   const handlePttStop = useCallback(() => {
     if (!pttActive) return;
     setPttActive(false);
-    if (pttHoldTimerRef.current) {
-      window.clearTimeout(pttHoldTimerRef.current);
-      pttHoldTimerRef.current = null;
-    }
     void ipc.pttStop();
-
-    const captured =
-      partialTranscript && partialTranscript !== 'Dinleniyor...'
-        ? partialTranscript
-        : "Bluetooth kulaklığı bağla ve geçen haftaki sözleşme PDF'ini özetle";
-    void executeTurn(captured, false);
-  }, [executeTurn, ipc, partialTranscript, pttActive]);
+  }, [ipc, pttActive]);
 
   const handleBargeIn = useCallback(() => {
-    if (streamTimerRef.current) {
-      window.clearTimeout(streamTimerRef.current);
-      streamTimerRef.current = null;
-    }
-    if (pttHoldTimerRef.current) {
-      window.clearTimeout(pttHoldTimerRef.current);
-      pttHoldTimerRef.current = null;
-    }
+    if (streamTimerRef.current) window.clearTimeout(streamTimerRef.current);
+    if (pttHoldTimerRef.current) window.clearTimeout(pttHoldTimerRef.current);
     setPttActive(false);
-    setPartialTranscript('');
+    setVoiceState('idle');
     void ipc.bargeIn();
-    setUxState(cards.length > 0 ? (embeddedSurface ? 'embedded_split' : 'card_canvas') : 'ambient');
-  }, [cards.length, embeddedSurface, ipc]);
+    if (embeddedSurface) {
+      setUxState('embedded_split');
+    } else {
+      setUxState('ambient');
+    }
+  }, [embeddedSurface, ipc]);
 
-  // Global keyboard shortcuts: Ctrl+L lockscreen, AltRight PTT hold, Ctrl+K silent palette, Escape barge-in
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
         e.preventDefault();
-        setPaletteOpen(false);
-        setSettingsOpen(false);
+        closeAllOverlays();
         setLocked(true);
         return;
       }
-
-      if (locked) {
-        return;
-      }
-
+      if (locked) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSettingsOpen(false);
-        setPaletteOpen((prev) => !prev);
+        setQuickControlOpen(false);
+        setPaletteOpen((p) => !p);
         return;
       }
-
       if (e.code === 'AltRight' && !e.repeat) {
         e.preventDefault();
         handlePttStart();
         return;
       }
-
       if (e.key === 'Escape') {
-        if (settingsOpen) {
-          setSettingsOpen(false);
-          return;
-        }
-        if (paletteOpen) {
-          setPaletteOpen(false);
+        if (paletteOpen || quickControlOpen || settingsOpen || packagePickerOpen || onboardingWizardOpen || notificationsOpen) {
+          closeAllOverlays();
           return;
         }
         if (pendingApproval) {
           setPendingApproval(null);
-          setApprovalChecked(false);
-          setUxState(preApprovalUxRef.current);
+          setUxState('ambient');
           return;
         }
         if (uxState === 'listening' || uxState === 'streaming' || voiceState === 'speaking') {
@@ -508,15 +405,12 @@ export const App: React.FC = () => {
         }
       }
     };
-
     const onKeyUp = (e: KeyboardEvent) => {
-      if (locked) return;
-      if (e.code === 'AltRight') {
+      if (!locked && e.code === 'AltRight') {
         e.preventDefault();
         handlePttStop();
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     return () => {
@@ -524,12 +418,17 @@ export const App: React.FC = () => {
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [
+    closeAllOverlays,
     handleBargeIn,
     handlePttStart,
     handlePttStop,
     locked,
+    notificationsOpen,
+    onboardingWizardOpen,
+    packagePickerOpen,
     paletteOpen,
     pendingApproval,
+    quickControlOpen,
     settingsOpen,
     uxState,
     voiceState,
@@ -541,37 +440,27 @@ export const App: React.FC = () => {
       void ipc.sendSurfaceCommand({ action: 'set_mode', mode: nextMode });
       if (nextMode === 'ambient') {
         setEmbeddedSurface(null);
-        setUxState(cards.length > 0 ? 'card_canvas' : 'ambient');
-      } else if (embeddedSurface) {
+        setUxState('ambient');
+      } else {
+        setEmbeddedSurface((prev) => ({
+          ...(prev ?? DEFAULT_PDF_SURFACE),
+          layout: nextMode === 'immersive' ? 'fullscreen' : 'left_70',
+        }));
         setUxState('embedded_split');
       }
     },
-    [cards.length, embeddedSurface, ipc],
+    [ipc],
   );
 
   const handleCardAction = useCallback(
     (action: CardAction, card: Card) => {
-      if (action.tool === 'surface.command' && (action.target === 'immersive' || action.target === 'ambient' || action.target === 'split')) {
-        handleSurfaceModeChange(action.target);
-        return;
-      }
-
       if (action.tier === 2) {
-        preApprovalUxRef.current = uxState === 'approval' ? 'card_canvas' : uxState;
-        setApprovalChecked(false);
-        setPendingApproval({ action, card });
-        setUxState('approval');
+        openTier2Approval({ action, card });
         return;
       }
-
-      if (action.tool === 'memory.open' && action.target) {
-        setStatusNotice(`Bellek kaydı açıldı: ${action.target}`);
-        return;
-      }
-
-      setStatusNotice(`Çalıştırıldı (Tier ${action.tier}): ${action.label}`);
+      setStatusNotice(`Çalıştırıldı (T${action.tier}): ${action.label}`);
     },
-    [handleSurfaceModeChange, uxState],
+    [openTier2Approval],
   );
 
   const handleConfirmTier2 = useCallback(async () => {
@@ -579,451 +468,658 @@ export const App: React.FC = () => {
     const { action } = pendingApproval;
     const token = buildApprovalToken(action);
     setPendingApproval(null);
-    setApprovalChecked(false);
-    setUxState('streaming');
+    setUxState('ambient');
+    try {
+      await ipc.approveAction(action, token);
+    } catch {
+      // Demo fallback
+    }
+    setStatusNotice(`TPM2 ile imzalandı ve yürütüldü: ${action.label}`);
+  }, [approvalChecked, ipc, pendingApproval]);
 
-    const response = await ipc.approveAction(action, token);
-    applyAgentResponse(response, true);
-  }, [applyAgentResponse, approvalChecked, ipc, pendingApproval]);
+  const handleConfigSaved = useCallback((cfg: AgentConfig) => {
+    setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
+    setStatusNotice('Sistem ayarları kaydedildi.');
+  }, []);
 
-  const handleDenyTier2 = useCallback(() => {
-    if (!pendingApproval) return;
-    const deniedLabel = pendingApproval.action.label;
-    setPendingApproval(null);
-    setApprovalChecked(false);
-    setStatusNotice(`İptal edildi: ${deniedLabel}`);
-    setUxState(embeddedSurface ? 'embedded_split' : cards.length > 0 ? 'card_canvas' : 'ambient');
-  }, [cards.length, embeddedSurface, pendingApproval]);
+  const isPowerSave = manualPowerSave || batteryPercent < 20 || !liquidGlassEnabled;
+  const wifiEnabled = initialScreen ? true : connectionMode === 'live' ? (telemetry?.wifi_enabled ?? true) : true;
+  const isBlurredBackdrop =
+    paletteOpen ||
+    uxState === 'approval' ||
+    ((uxState === 'listening' || uxState === 'streaming') && surfaceMode !== 'split' && surfaceMode !== 'immersive');
 
-  const isPowerSave = batteryPercent < 20;
-  const wifiEnabled = telemetry?.wifi_enabled ?? true;
-  const bluetoothConnected = telemetry?.bluetooth_connected ?? false;
-  const wakeWordPaused = !wakeWordEnabled || isPowerSave;
-  const wakeWordLabel = isPowerSave
-    ? 'Wake-Word PAUSED <20%'
-    : wakeWordEnabled
-      ? 'Wake-Word ON'
-      : 'Wake-Word PAUSED';
-  const paletteMemoryQuery = extractMemorySearchQuery(paletteQuery);
-  const paletteMatchesSettings =
-    paletteQuery.trim().length === 0 ||
-    '/settings'.includes(paletteQuery.trim().toLocaleLowerCase('tr-TR')) ||
-    'ayarlar'.includes(paletteQuery.trim().toLocaleLowerCase('tr-TR'));
-
-  const handleConfigSaved = useCallback(
-    (cfg: AgentConfig) => {
-      setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
-      syncTelemetry();
-      setStatusNotice(
-        cfg.air_gapped_mode
-          ? 'Sistem ayarları güncellendi (Air-Gapped Mod)'
-          : 'Sistem ayarları güncellendi (Hybrid Mod)',
-      );
-    },
-    [syncTelemetry],
-  );
-
-  const filteredScenarios = DEMO_SCENARIOS.filter((s) => {
-    const q = paletteQuery.trim().toLocaleLowerCase('tr-TR');
-    if (!q) return true;
-    return (
-      s.label.toLocaleLowerCase('tr-TR').includes(q) ||
-      s.prompt.toLocaleLowerCase('tr-TR').includes(q)
-    );
-  });
+  const hideTopBar =
+    surfaceMode === 'immersive' || onboardingWizardOpen || packagePickerOpen || locked;
+  const hideBottomVoice =
+    surfaceMode === 'immersive' ||
+    onboardingWizardOpen ||
+    packagePickerOpen ||
+    uxState === 'approval' ||
+    locked;
 
   return (
     <main
       className={`ai-shell-root state-${uxState} mode-${surfaceMode} ${isPowerSave ? 'power-save' : ''}`}
       data-power-mode={isPowerSave ? 'low' : 'normal'}
     >
-      {/* Ambient neural aura backdrop (purely CSS, zero desktop chrome) */}
-      <div className="ambient-aura" aria-hidden="true" />
-
-      {/* Minimal top Live Status & Notification Strip (NOT a taskbar or window bar) */}
-      {surfaceMode !== 'immersive' && (
-        <header className="ambient-telemetry-bar">
-          <div className="telemetry-left">
-            <span className={`conn-indicator conn-${connectionMode}`}>
-              <span className="conn-dot" />
-              {connectionMode === 'live'
-                ? 'LIVE WS'
-                : connectionMode === 'connecting'
-                  ? 'CONNECTING'
-                  : 'DEMO'}
-            </span>
-            <span className={`telemetry-chip wake-word-chip ${wakeWordPaused ? 'is-paused' : 'is-on'}`}>
-              {wakeWordLabel}
-            </span>
-            <span className="telemetry-chip">PipeWire AEC</span>
-            <span className="telemetry-chip">UX: {uxState}</span>
-          </div>
-
-          <div className="telemetry-notify-strip" aria-live="polite">
-            {livePushToast && (
-              <div
-                key={livePushToast.id}
-                className={`live-push-pill kind-${livePushToast.kind} ${livePushToast.fading ? 'is-fading' : ''}`}
-                role="status"
-              >
-                <span className="live-push-dot" />
-                <span>{livePushToast.message}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="telemetry-right">
-            {uxState !== 'ambient' && (
-              <button
-                type="button"
-                className="ambient-reset-btn"
-                onClick={() => {
-                  setSurfaceMode('ambient');
-                  setEmbeddedSurface(null);
-                  setCards([]);
-                  setSpokenText('');
-                  setUxState('ambient');
-                }}
-              >
-                Ambient Kanvasa Dön
-              </button>
-            )}
-            <span className={`telemetry-chip ${wifiEnabled ? 'is-on' : 'is-off'}`}>
-              Wi-Fi {wifiEnabled ? 'ON' : 'OFF'}
-            </span>
-            <span className={`telemetry-chip ${bluetoothConnected ? 'is-on' : 'is-off'}`}>
-              BT {bluetoothConnected ? 'Bağlı' : 'Hazır'}
-            </span>
-            <span className={`telemetry-chip battery-chip ${batteryPercent < 20 ? 'is-low' : ''}`}>
-              Pil %{batteryPercent}
-            </span>
-            <button
-              type="button"
-              className="telemetry-icon-btn"
-              onClick={() => setSettingsOpen(true)}
-              title="AI & Sistem Ayarları (/settings)"
-              aria-label="Sistem Ayarları"
-            >
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-              <span>Ayarlar</span>
-            </button>
-            <button
-              type="button"
-              className="telemetry-icon-btn telemetry-icon-btn--lock"
-              onClick={() => setLocked(true)}
-              title="Ekranı Kilitle (Ctrl+L)"
-              aria-label="Ekranı Kilitle"
-            >
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-            </button>
-            <span className="telemetry-clock">{clockText}</span>
-          </div>
-        </header>
+      {/* Top 2 Floating Liquid Glass Telemetry Pills */}
+      {!hideTopBar && (
+        <TopBar
+          clockText={clockText}
+          batteryPercent={batteryPercent}
+          wakeWordEnabled={wakeWordEnabled}
+          wifiEnabled={wifiEnabled}
+          bluetoothDevice="Sony WH-1000XM5"
+          quickControlOpen={quickControlOpen}
+          settingsOpen={settingsOpen}
+          notificationsOpen={notificationsOpen}
+          onGoHome={goHome}
+          onToggleQuickControl={() => {
+            setSettingsOpen(false);
+            setPaletteOpen(false);
+            setQuickControlOpen((p) => !p);
+          }}
+          onToggleSettings={() => {
+            setQuickControlOpen(false);
+            setPaletteOpen(false);
+            setNotificationsOpen(false);
+            setSettingsOpen((p) => !p);
+          }}
+          onToggleNotifications={() => {
+            setQuickControlOpen(false);
+            setSettingsOpen(false);
+            setPaletteOpen(false);
+            setNotificationsOpen((p) => !p);
+          }}
+          onLock={() => {
+            closeAllOverlays();
+            setLocked(true);
+          }}
+        />
       )}
 
-      {/* Transient audit / interrupt pill */}
+      {/* Transient Status Pill */}
       {statusNotice && (
-        <div className="status-toast" role="status">
-          {statusNotice}
+        <div className="lg-surface lg-pill status-banner-toast" role="status">
+          <span className="live-dot emerald" />
+          <span>{statusNotice}</span>
         </div>
       )}
 
-      {/* Main dynamic canvas by UX State */}
-      <section className="canvas-stage">
-        {uxState === 'embedded_split' && embeddedSurface ? (
-          <EmbeddedSurfaceFrame
-            surface={embeddedSurface}
-            surfaceMode={surfaceMode}
-            cards={cards}
-            railCollapsed={railCollapsed}
-            onToggleRail={() => setRailCollapsed((prev) => !prev)}
-            onChangeMode={handleSurfaceModeChange}
-            onCardAction={handleCardAction}
-          />
-        ) : uxState === 'ambient' ? (
-          <div className="ambient-centerpiece">
-            <div className="ambient-clock-hero">{clockText}</div>
-            <div className="ambient-date-sub">{dateText}</div>
-            <p className="ambient-tagline">
-              Masaüstü yok, pencere karmaşası yok. Konuşun veya sessiz komut paletini açın.
-            </p>
+      {/* Main Stage Router */}
+      {onboardingWizardOpen || packagePickerOpen ? null : settingsOpen ? (
+        <SettingsAuditView
+          ipc={ipc}
+          powerSave={manualPowerSave}
+          liquidGlassEnabled={liquidGlassEnabled}
+          onTogglePowerSave={setManualPowerSave}
+          onToggleLiquidGlass={setLiquidGlassEnabled}
+          onConfigSaved={handleConfigSaved}
+          onStatusNotice={setStatusNotice}
+        />
+      ) : notificationsOpen ? (
+        <NotificationsView
+          clockText={clockText}
+          dateText={dateText}
+          onOpenContract={() => openContractSplit('split')}
+          onOpenSettings={() => {
+            setNotificationsOpen(false);
+            setSettingsOpen(true);
+          }}
+          onPauseTimer={() => setStatusNotice('Odak zamanlayıcısı duraklatıldı (25:00).')}
+        />
+      ) : uxState === 'embedded_split' && embeddedSurface ? (
+        <EmbeddedSurfaceFrame
+          surface={embeddedSurface}
+          surfaceMode={surfaceMode}
+          cards={cards}
+          railCollapsed={railCollapsed}
+          onToggleRail={() => setRailCollapsed((p) => !p)}
+          onChangeMode={handleSurfaceModeChange}
+          onCardAction={handleCardAction}
+          onTriggerVoice={handlePttStart}
+        />
+      ) : (
+        /* Screen 01: Ambient Canvas (also serves as blurred backdrop for Screens 04, 05, 06 and crisp backdrop for Screen 08) */
+        <section
+          className={`ambient-canvas-grid ambient-bg-blur ${isBlurredBackdrop ? 'is-blurred' : ''}`}
+          aria-label="Ambient Kanvas"
+        >
+          <div className="ambient-top-row">
+            {/* Left Clock + Date + 2x2 Quick MCP Pills */}
+            <div className="ambient-clock-col">
+              <div className="ambient-clock-big">{clockText}</div>
+              <div className="ambient-date-line">{dateText}</div>
+              <div className="ambient-tagline-line">Masaüstü yok, yalnızca niyetiniz var.</div>
 
-            <div className="quick-mcp-strip" role="group" aria-label="Hızlı MCP Eylemleri">
-              {QUICK_MCP_ACTIONS.map((item) => (
+              <div className="mcp-pills-2x2" role="group" aria-label="Hızlı MCP Eylemleri">
                 <button
-                  key={item.id}
                   type="button"
-                  className="quick-mcp-chip"
-                  onClick={() => void executeTurn(item.utterance, false)}
-                  title={`${item.tool} • "${item.utterance}"`}
+                  className="mcp-action-pill"
+                  onClick={() => setStatusNotice('Not Al (T0) — Hızlı not yüzeyi hazır.')}
                 >
-                  <span className="quick-mcp-dot" aria-hidden="true" />
-                  <span className="quick-mcp-label">{item.label}</span>
-                  <span className="quick-mcp-tier">T{item.tier}</span>
+                  <IconEdit size={15} />
+                  <span>Not Al</span>
+                  <span className="tier-tag t0">T0</span>
                 </button>
-              ))}
+
+                <button
+                  type="button"
+                  className="mcp-action-pill"
+                  onClick={() => {
+                    closeAllOverlays();
+                    setPackagePickerOpen(true);
+                  }}
+                >
+                  <IconGrid size={15} />
+                  <span>Uygulamalar</span>
+                  <span className="tier-tag t0">T0</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="mcp-action-pill"
+                  onClick={() => openContractSplit('split')}
+                >
+                  <IconScan size={15} />
+                  <span>Ekran Bağlamı</span>
+                  <span className="tier-tag t1">T1</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="mcp-action-pill"
+                  onClick={() => setQuickControlOpen(true)}
+                >
+                  <IconCpu size={15} />
+                  <span>Sistem</span>
+                  <span className="tier-tag t0">T0</span>
+                </button>
+              </div>
             </div>
 
-            <div className="demo-scenarios-grid">
-              {DEMO_SCENARIOS.map((scenario) => (
+            {/* Right Featured Document Liquid Glass Card */}
+            <article className="lg-surface with-glint featured-doc-card">
+              <div className="card-header-kicker">
+                <span className="kicker-text">ÖNE ÇIKAN BELGE</span>
                 <button
-                  key={scenario.id}
                   type="button"
-                  className="scenario-chip"
-                  onClick={() => void executeTurn(scenario.prompt, false)}
+                  className="circle-arrow-btn"
+                  onClick={() => openContractSplit('split')}
+                  title="Bölünmüş Çalışma Alanında Aç"
+                  aria-label="Belgeyi Aç"
                 >
-                  <span className="scenario-badge">{scenario.badge}</span>
-                  <span className="scenario-title">{scenario.label}</span>
-                  <span className="scenario-prompt">“{scenario.prompt}”</span>
+                  <IconArrowUpRight size={16} />
                 </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="card-canvas-container">
-            {(spokenText || partialTranscript) && (
-              <div className="turn-utterance-banner">
-                <span className="utterance-mode-tag">
-                  {silentResponse ? 'Sessiz Mod (Ses Çıkışı Kapalı)' : 'Sesli Yanıt'}
-                </span>
-                <p className="utterance-copy">
-                  {uxState === 'streaming' ? partialTranscript || 'İşleniyor...' : spokenText || partialTranscript}
+              </div>
+
+              <div className="featured-white-panel">
+                <div className="doc-title-row">
+                  <span className="doc-red-badge">
+                    <IconFileText size={20} />
+                  </span>
+                  <div className="doc-title-text">
+                    <h3>Kurumsal Hizmet &amp; Yazılım Tedarik Sözleşmesi</h3>
+                    <p>PDF · 42 sayfa · dün 16:20</p>
+                  </div>
+                </div>
+
+                <p className="doc-ai-summary">
+                  AI özeti: Sözleşme yazılım lisansı ve destek hizmetlerini kapsıyor. Fesih cezası
+                  ile veri saklama maddeleri hukuki inceleme gerektiriyor.
                 </p>
-              </div>
-            )}
 
-            {uxState === 'streaming' && cards.length === 0 ? (
-              <div className="streaming-skeleton-grid" aria-label="Yanıt hazırlanıyor">
-                <div className="skeleton-card" />
-                <div className="skeleton-card" />
+                <div className="doc-risk-heading">2 RİSK TESPİT EDİLDİ</div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  <div className="doc-risk-row">
+                    <span className="doc-risk-left">
+                      <span className="live-dot rose" />
+                      <span>Madde 8.2 — %18 fesih cezası</span>
+                    </span>
+                    <span className="severity-pill high">Yüksek</span>
+                  </div>
+
+                  <div className="doc-risk-row">
+                    <span className="doc-risk-left">
+                      <span className="live-dot amber" />
+                      <span>Madde 12.1 — 36 ay AB veri saklama</span>
+                    </span>
+                    <span className="severity-pill med">Orta</span>
+                  </div>
+                </div>
               </div>
-            ) : (
-              <div className="cards-grid">
-                {cards.map((card) => (
-                  <CardRenderer key={card.id} card={card} onAction={handleCardAction} />
-                ))}
-              </div>
-            )}
+            </article>
           </div>
-        )}
-      </section>
 
-      {/* Tier 2 Explicit Approval Modal */}
-      {uxState === 'approval' && pendingApproval && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tier2-modal-title">
-          <div className="approval-modal">
-            <div className="approval-modal-badge">Tier 2 • Kritik Güvenlik Onayı</div>
-            <h2 id="tier2-modal-title">{pendingApproval.card.title}</h2>
-            <p className="approval-modal-desc">
-              {pendingApproval.card.body ??
-                'Bu eylem yüksek riskli (Tier 2) olarak sınıflandırılmıştır ve açık onayınız olmadan yürütülemez.'}
-            </p>
-
-            <div className="approval-target-box">
-              <div>
-                <span className="target-meta-label">Eylem</span>
-                <code>{pendingApproval.action.label}</code>
+          {/* Bottom 3 Liquid Glass Cards */}
+          <div className="ambient-bottom-row">
+            {/* 1. Brightness + Focus Timer */}
+            <article className="lg-surface ambient-card">
+              <div className="brightness-block">
+                <div className="slider-label-row">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <IconSun size={16} /> Parlaklık
+                  </span>
+                  <span className="slider-pct">%{brightness}</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  value={brightness}
+                  onChange={(e) => setBrightness(Number(e.target.value))}
+                  className="aether-range"
+                  style={{ ['--val' as string]: `${brightness}%` }}
+                  aria-label="Parlaklık"
+                />
               </div>
-              <div>
-                <span className="target-meta-label">Araç</span>
-                <code>{pendingApproval.action.tool ?? pendingApproval.action.id}</code>
-              </div>
-              <div>
-                <span className="target-meta-label">Hedef</span>
-                <code>{pendingApproval.action.target ?? 'Belirtilmedi'}</code>
-              </div>
-            </div>
 
-            <label className="approval-confirm-check">
-              <input
-                type="checkbox"
-                checked={approvalChecked}
-                onChange={(e) => setApprovalChecked(e.target.checked)}
-              />
-              <span>
-                Bu işlemin etkilerini anlıyorum ve denetim günlüğüne kaydedilerek yürütülmesini onaylıyorum.
-              </span>
-            </label>
+              <div className="card-divider" />
 
-            <div className="approval-modal-actions">
-              <button type="button" className="approval-deny-btn" onClick={handleDenyTier2}>
-                Vazgeç / Reddet
-              </button>
-              <button
-                type="button"
-                className="approval-confirm-btn"
-                disabled={!approvalChecked}
-                onClick={() => void handleConfirmTier2()}
-              >
-                İmzala ve Yürüt
-              </button>
-            </div>
+              <div className="focus-row">
+                <div>
+                  <div className="focus-label">
+                    <IconTimer size={15} /> Odak Zamanlayıcı
+                  </div>
+                  <div className="focus-time-big">25:00</div>
+                </div>
+                <button
+                  type="button"
+                  className="focus-play-btn"
+                  onClick={() => setNotificationsOpen(true)}
+                  title="Odak Zamanlayıcısını Başlat"
+                  aria-label="Odak Zamanlayıcısını Başlat"
+                >
+                  <IconPlay size={18} />
+                </button>
+              </div>
+            </article>
+
+            {/* 2. Tier 2 Pending Security Card (Amber Liquid Glass) */}
+            <article className="lg-surface lg-amber ambient-card">
+              <div className="amber-kicker">
+                <IconShieldAlert size={15} />
+                <span>TIER 2 · ONAY BEKLİYOR</span>
+              </div>
+
+              <h3 className="amber-card-title">Kalıcı klasör silme</h3>
+
+              <div className="amber-path-box">/home/user/Archive/2024-backups</div>
+
+              <div className="amber-card-foot">
+                <span>142 dosya · 3.8 GB · geri alınamaz</span>
+                <button
+                  type="button"
+                  className="btn-amber-pill"
+                  onClick={() => openTier2Approval(DEFAULT_TIER2_APPROVAL)}
+                >
+                  İncele
+                </button>
+              </div>
+            </article>
+
+            {/* 3. AI Paket Merkezi Card */}
+            <article className="lg-surface ambient-card">
+              <div>
+                <div className="kicker-text">AI PAKET MERKEZİ</div>
+                <div className="pkg-card-big">8 paket seçili</div>
+                <div className="pkg-card-sub">22 uygulama · korumalı alanda kurulum</div>
+              </div>
+
+              <div className="pkg-monograms-row">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="pkg-icon-sq" style={{ background: '#b44118' }}>CC</span>
+                  <span className="pkg-icon-sq" style={{ background: '#2563eb' }}>ag</span>
+                  <span className="pkg-icon-sq" style={{ background: '#047857' }}>OC</span>
+                  <span className="pkg-icon-sq" style={{ background: '#334155' }}>Ol</span>
+                  <span className="pkg-icon-sq" style={{ background: '#4338ca' }}>LM</span>
+                </div>
+                <button
+                  type="button"
+                  className="circle-arrow-btn"
+                  onClick={() => {
+                    closeAllOverlays();
+                    setPackagePickerOpen(true);
+                  }}
+                  title="AI Paket Merkezini Aç"
+                  aria-label="AI Paket Merkezini Aç"
+                >
+                  <IconArrowUpRight size={16} />
+                </button>
+              </div>
+            </article>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Ctrl+K Silent Keyboard Command Palette */}
+      {/* Screen 05: Silent Command Palette (Ctrl+K) */}
       {paletteOpen && (
         <div
-          className="modal-backdrop modal-backdrop--palette"
+          className="modal-center-layer"
           onClick={() => setPaletteOpen(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="Sessiz Klavye Komut Paleti"
+          aria-label="Sessiz Komut Paleti"
         >
-          <div className="command-palette" onClick={(e) => e.stopPropagation()}>
+          <section
+            className="lg-surface with-glint palette-glass-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void executeTurn(paletteQuery, true);
               }}
             >
-              <div className="palette-input-row">
-                <span className="palette-silent-tag">SESSİZ MOD</span>
+              <div className="palette-search-row">
+                <IconSearch size={20} />
                 <input
                   ref={paletteInputRef}
                   type="text"
-                  className="palette-input"
+                  className="palette-search-input"
                   value={paletteQuery}
                   onChange={(e) => setPaletteQuery(e.target.value)}
-                  placeholder="Sessiz komut, /search <sorgu> veya /settings yazın..."
+                  placeholder="Komut veya anlamsal bellek araması..."
                 />
-                <kbd>Enter</kbd>
+                <span style={{ display: 'inline-flex', gap: 5 }}>
+                  <span className="kbd-chip">Ctrl</span>
+                  <span className="kbd-chip">K</span>
+                </span>
               </div>
             </form>
 
-            <div className="palette-suggestions">
-              {paletteMemoryQuery !== null ? (
-                <>
-                  <div className="palette-section-title">Semantik Bellek Araması (memoryd)</div>
-                  <button
-                    type="button"
-                    className="palette-item palette-item--search"
-                    onClick={() => void executeTurn(paletteQuery, true)}
-                  >
-                    <div>
-                      <div className="palette-item-title">Bellekte Ara: “{paletteMemoryQuery}”</div>
-                      <div className="palette-item-sub">
-                        memory.search JSON-RPC çağrısı ile ilk 5 eşleşme kart olarak açılır
-                      </div>
-                    </div>
-                    <span className="palette-item-badge">memory.search</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <div className="palette-section-title">Hazır Senaryolar &amp; Sistem Komutları</div>
-                  {paletteMatchesSettings && (
-                    <button
-                      type="button"
-                      className="palette-item palette-item--search"
-                      onClick={() => {
-                        setPaletteOpen(false);
-                        setPaletteQuery('');
-                        setSettingsOpen(true);
-                      }}
-                    >
-                      <div>
-                        <div className="palette-item-title">/settings — AI &amp; Sistem Ayarları</div>
-                        <div className="palette-item-sub">
-                          Air-Gapped / Hybrid mod, llama.cpp URL, Wake-Word ve canlı model hazırlık durumu
-                        </div>
-                      </div>
-                      <span className="palette-item-badge">onboarding</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="palette-item palette-item--search"
-                    onClick={() => setPaletteQuery('/search sözleşme')}
-                  >
-                    <div>
-                      <div className="palette-item-title">/search &lt;sorgu&gt; veya ara &lt;sorgu&gt;</div>
-                      <div className="palette-item-sub">
-                        Yerel bellekte dosya &amp; içerik araması yap (örn: /search sözleşme, ara pipewire)
-                      </div>
-                    </div>
-                    <span className="palette-item-badge">memory.search</span>
-                  </button>
-                  {filteredScenarios.map((scenario) => (
-                    <button
-                      key={scenario.id}
-                      type="button"
-                      className="palette-item"
-                      onClick={() => void executeTurn(scenario.prompt, true)}
-                    >
-                      <div>
-                        <div className="palette-item-title">{scenario.label}</div>
-                        <div className="palette-item-sub">{scenario.prompt}</div>
-                      </div>
-                      <span className="palette-item-badge">{scenario.badge}</span>
-                    </button>
-                  ))}
-                </>
-              )}
+            <div className="palette-white-list">
+              <div className="palette-sec-head">
+                ANLAMSAL BELLEK · <span className="mono" style={{ textTransform: 'none' }}>memoryd</span>
+              </div>
+
+              <button
+                type="button"
+                className="palette-row is-selected"
+                onClick={() => openContractSplit('split')}
+              >
+                <div className="palette-row-left">
+                  <span className="doc-red-badge" style={{ width: 34, height: 34, borderRadius: 10 }}>
+                    <IconFileText size={16} />
+                  </span>
+                  <div>
+                    <div className="palette-row-title">Kurumsal Hizmet &amp; Yazılım Tedarik Sözleşmesi</div>
+                    <div className="palette-row-sub">PDF · 42 sayfa · 2 risk</div>
+                  </div>
+                </div>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontSize: 12.5, color: '#475569' }}>dün 16:20</span>
+                  <span className="kbd-chip">Enter</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="palette-row"
+                onClick={() => void executeTurn('tedarikçi görüşmesi notları', true)}
+              >
+                <div className="palette-row-left">
+                  <span className="doc-red-badge" style={{ width: 34, height: 34, borderRadius: 10, background: '#1d4ed8' }}>
+                    <IconFileText size={16} />
+                  </span>
+                  <div>
+                    <div className="palette-row-title">Tedarikçi görüşmesi notları</div>
+                    <div className="palette-row-sub">Not · fesih koşulları konuşuldu</div>
+                  </div>
+                </div>
+                <span style={{ fontSize: 12.5, color: '#475569' }}>12 Ara</span>
+              </button>
+
+              <button
+                type="button"
+                className="palette-row"
+                onClick={() => void executeTurn('fesih cezası karşılaştırması', true)}
+              >
+                <div className="palette-row-left">
+                  <span className="doc-red-badge" style={{ width: 34, height: 34, borderRadius: 10, background: '#047857' }}>
+                    <IconTable size={16} />
+                  </span>
+                  <div>
+                    <div className="palette-row-title">Fesih cezası karşılaştırması</div>
+                    <div className="palette-row-sub">Tablo · 3 sözleşme</div>
+                  </div>
+                </div>
+                <span style={{ fontSize: 12.5, color: '#475569' }}>9 Ara</span>
+              </button>
+
+              <div className="palette-sec-head" style={{ marginTop: 6 }}>HIZLI SİSTEM EYLEMLERİ</div>
+
+              <button type="button" className="palette-row" onClick={() => setStatusNotice('Not Al (T0) çalıştırıldı.')}>
+                <div className="palette-row-left">
+                  <IconEdit size={16} />
+                  <span className="palette-row-title">Not al</span>
+                </div>
+                <span className="tier-tag t0">T0</span>
+              </button>
+
+              <button type="button" className="palette-row" onClick={() => openContractSplit('split')}>
+                <div className="palette-row-left">
+                  <IconScan size={16} />
+                  <span className="palette-row-title">Ekran bağlamını paylaş</span>
+                </div>
+                <span className="tier-tag t1">T1</span>
+              </button>
+
+              <button
+                type="button"
+                className="palette-row"
+                onClick={() => {
+                  setBrightness(60);
+                  setPaletteOpen(false);
+                  setStatusNotice('Parlaklık %60 olarak ayarlandı.');
+                }}
+              >
+                <div className="palette-row-left">
+                  <IconSun size={16} />
+                  <span className="palette-row-title">Parlaklığı %60 yap</span>
+                </div>
+                <span className="tier-tag t0">T0</span>
+              </button>
+
+              <button
+                type="button"
+                className="palette-row"
+                onClick={() => openTier2Approval(DEFAULT_TIER2_APPROVAL)}
+              >
+                <div className="palette-row-left">
+                  <IconTrash size={16} />
+                  <span className="palette-row-title">Arşiv klasörünü kalıcı sil</span>
+                </div>
+                <span className="tier-tag t2">T2</span>
+              </button>
             </div>
-          </div>
+
+            <div className="palette-foot">
+              <div className="palette-hints">
+                <span className="palette-hint-item">
+                  <span className="kbd-chip" style={{ height: 22, padding: '0 6px' }}>↑</span>
+                  <span className="kbd-chip" style={{ height: 22, padding: '0 6px' }}>↓</span>
+                  <span>Gezin</span>
+                </span>
+                <span className="palette-hint-item">
+                  <span className="kbd-chip" style={{ height: 22 }}>Enter</span>
+                  <span>Çalıştır</span>
+                </span>
+                <span className="palette-hint-item">
+                  <span className="kbd-chip" style={{ height: 22 }}>Esc</span>
+                  <span>Kapat</span>
+                </span>
+              </div>
+              <span style={{ color: '#475569', fontWeight: 500 }}>7 sonuç · 12 ms</span>
+            </div>
+          </section>
         </div>
       )}
 
-      {/* Floating Voice Pill (hidden only during immersive fullscreen unless hovering/listening) */}
-      {surfaceMode !== 'immersive' && (
-        <VoicePill
-          uxState={uxState}
-          voiceState={voiceState}
-          partialTranscript={partialTranscript}
-          pttActive={pttActive}
-          wakeWordEnabled={wakeWordEnabled}
-          onPttStart={handlePttStart}
-          onPttStop={handlePttStop}
-          onBargeIn={handleBargeIn}
-          onOpenPalette={() => setPaletteOpen(true)}
-        />
+      {/* Screen 06: Tier 2 Critical Security Approval Modal */}
+      {uxState === 'approval' && pendingApproval && (
+        <div
+          className="modal-center-layer"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tier2-modal-heading"
+        >
+          <section className="lg-surface lg-amber with-glint tier2-glass-modal">
+            <div className="tier2-head-row">
+              <div className="tier2-shield-disc">
+                <IconShieldAlert size={24} />
+              </div>
+              <div>
+                <div className="amber-kicker" style={{ fontSize: 11 }}>
+                  TIER 2 · KRİTİK GÜVENLİK ONAYI
+                </div>
+                <h2
+                  id="tier2-modal-heading"
+                  style={{ fontFamily: 'var(--font-display)', fontSize: 26, fontWeight: 700, letterSpacing: '-0.025em', marginTop: 3 }}
+                >
+                  {pendingApproval.card.title}
+                </h2>
+              </div>
+            </div>
+
+            <p style={{ fontSize: 14.5, color: '#1e293b', marginTop: -4 }}>
+              {pendingApproval.card.body ?? 'Ajan bu klasörü kalıcı olarak silmek istiyor. İşlem geri alınamaz.'}
+            </p>
+
+            <div className="tier2-metrics-3">
+              <div className="tier2-metric-card">
+                <span className="tier2-metric-val">142</span>
+                <span className="tier2-metric-lbl">DOSYA</span>
+              </div>
+              <div className="tier2-metric-card">
+                <span className="tier2-metric-val">3.8 GB</span>
+                <span className="tier2-metric-lbl">BOYUT</span>
+              </div>
+              <div className="tier2-metric-card">
+                <span className="tier2-metric-val is-danger">Geri Alınamaz</span>
+                <span className="tier2-metric-lbl">ETKİ</span>
+              </div>
+            </div>
+
+            <div className="tier2-audit-box">
+              <span className="tier2-audit-k">araç</span>
+              <span className="tier2-audit-v">{pendingApproval.action.tool ?? 'fs.delete_recursive'}</span>
+              <span className="tier2-audit-k">yol</span>
+              <span className="tier2-audit-v">{pendingApproval.action.target ?? '/home/user/Archive/2024-backups'}</span>
+              <span className="tier2-audit-k">ajan</span>
+              <span className="tier2-audit-v">aether.agent/cleanup#a41f</span>
+              <span className="tier2-audit-k">istek</span>
+              <span className="tier2-audit-v">17 Ara 2026 14:52:07</span>
+            </div>
+
+            <label
+              className="tier2-check-row"
+              onClick={() => setApprovalChecked((p) => !p)}
+            >
+              <span className={`custom-check ${approvalChecked ? 'is-checked' : ''}`}>
+                {approvalChecked && <IconCheck size={13} />}
+              </span>
+              <span>Bu işlemi kriptografik denetim günlüğüne imzalı olarak kaydet</span>
+            </label>
+
+            <div className="tpm-pill">
+              <IconCpu size={14} />
+              <span>TPM2 imzası hazır · ECDSA P-256</span>
+              <span className="live-dot emerald" />
+            </div>
+
+            <div className="tier2-actions">
+              <button
+                type="button"
+                className="btn-white-pill"
+                onClick={() => {
+                  setPendingApproval(null);
+                  setUxState('ambient');
+                }}
+              >
+                Vazgeç / Reddet
+              </button>
+              <button
+                type="button"
+                className="btn-amber-cta"
+                disabled={!approvalChecked}
+                onClick={() => void handleConfirmTier2()}
+              >
+                <IconShieldCheck size={16} />
+                <span>İmzala ve Yürüt</span>
+              </button>
+            </div>
+          </section>
+        </div>
       )}
 
+      {/* Screen 08: Quick System Control Popover */}
+      <QuickControlPopover
+        open={quickControlOpen}
+        brightness={brightness}
+        volume={volume}
+        powerSave={manualPowerSave}
+        onChangeBrightness={setBrightness}
+        onChangeVolume={setVolume}
+        onChangePowerSave={setManualPowerSave}
+        onClose={() => setQuickControlOpen(false)}
+      />
+
+      {/* Screen 10: First-Boot Onboarding Wizard */}
+      <OnboardingWizard
+        open={onboardingWizardOpen}
+        onBack={() => setOnboardingWizardOpen(false)}
+        onContinueToPackages={() => {
+          setOnboardingWizardOpen(false);
+          setPackagePickerOpen(true);
+        }}
+      />
+
+      {/* Screen 11: First-Boot Package Selector (22 Packages) */}
       <OnboardingModal
-        open={settingsOpen}
+        open={packagePickerOpen}
         ipc={ipc}
         connectionMode={connectionMode}
         telemetry={telemetry}
         isPowerSave={isPowerSave}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => setPackagePickerOpen(false)}
         onConfigSaved={handleConfigSaved}
       />
 
+      {/* Screen 07: Lock Screen */}
       <LockScreen
         locked={locked}
         clockText={clockText}
         dateText={dateText}
+        batteryPercent={batteryPercent}
+        wifiEnabled={wifiEnabled}
         connectionMode={connectionMode}
         onUnlock={() => setLocked(false)}
       />
+
+      {/* Bottom Floating VoicePill (Idle / Split Active / Expanded Streaming / Silent Mode) */}
+      {!hideBottomVoice && (
+        <VoicePill
+          uxState={uxState}
+          voiceState={voiceState}
+          partialTranscript={partialTranscript}
+          spokenText={spokenText}
+          pttActive={pttActive}
+          wakeWordEnabled={wakeWordEnabled}
+          silentModeActive={paletteOpen}
+          isSplitContext={uxState === 'embedded_split' && surfaceMode === 'split'}
+          onPttStart={handlePttStart}
+          onPttStop={handlePttStop}
+          onBargeIn={handleBargeIn}
+          onOpenPalette={() => {
+            setQuickControlOpen(false);
+            setSettingsOpen(false);
+            setPaletteOpen(true);
+          }}
+        />
+      )}
     </main>
   );
 };

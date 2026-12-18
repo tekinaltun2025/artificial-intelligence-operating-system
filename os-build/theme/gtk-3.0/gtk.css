@@ -1,0 +1,61 @@
+/* Aether AI OS — System-wide Light Liquid Glass GTK3 Overlay
+ * Harmonizes traditional GTK3 apps (Evince, GParted, Remmina, LibreOffice)
+ * with Aether AI OS's luminous daylight obsidian-ink Liquid Glass palette.
+ */
+
+@define-color theme_bg_color #f5f8ff;
+@define-color theme_fg_color #0f172a;
+@define-color theme_base_color #ffffff;
+@define-color theme_text_color #0f172a;
+@define-color theme_selected_bg_color #7c3aed;
+@define-color theme_selected_fg_color #ffffff;
+@define-color borders rgba(15, 23, 42, 0.10);
+
+window,
+.background {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+headerbar,
+.titlebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(241, 246, 255, 0.90));
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  color: #0f172a;
+  min-height: 36px;
+}
+
+button {
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.08);
+}
+
+button:hover {
+  background: #ffffff;
+  border-color: rgba(124, 58, 237, 0.35);
+}
+
+button.suggested-action {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+entry,
+textview,
+treeview.view {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-radius: 12px;
+}
+
+scrollbar slider {
+  min-width: 5px;
+  min-height: 5px;
+  border-radius: 999px;
+  background-color: rgba(100, 116, 139, 0.32);
+}

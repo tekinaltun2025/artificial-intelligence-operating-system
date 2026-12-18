@@ -2,11 +2,15 @@
 set -euo pipefail
 
 # Aether AI OS Wayland Session Launcher (invoked by greetd).
-# Uses Niri when installed, otherwise falls back cleanly to wlroots-based labwc
-# launching the native GTK4 wlr-layer-shell Ambient AI Shell.
+# Enforces native Wayland + Light Liquid Glass theme defaults across all GUI apps.
 
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=aios
+export GDK_BACKEND=wayland,x11
+export GTK_THEME=Adwaita:light
+export QT_QPA_PLATFORM="wayland;xcb"
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export MOZ_ENABLE_WAYLAND=1
 export AIOS_BRIDGE_ADDR="${AIOS_BRIDGE_ADDR:-127.0.0.1:7420}"
 
 if command -v niri >/dev/null 2>&1; then
