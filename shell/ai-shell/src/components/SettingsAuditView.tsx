@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
 import type {
+  A2AMessage,
   AgentConfig,
+  AmbientEvent,
+  AmbientTriggerRule,
   BackgroundJob,
+  KernelStats,
+  McpServerEntry,
   MemoryStats,
   PolicyAuditEventParams,
   SnapshotInfo,
@@ -15,7 +20,7 @@ interface SettingsAuditViewProps {
   connectionMode: ConnectionMode;
   telemetry: SystemTelemetry | null;
   auditEvents: PolicyAuditEventParams[];
-  initialTab?: 'audit' | 'snapshots' | 'jobs';
+  initialTab?: 'audit' | 'snapshots' | 'jobs' | 'kernel';
   powerSave: boolean;
   liquidGlassEnabled: boolean;
   onTogglePowerSave: (v: boolean) => void;
@@ -71,7 +76,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   const [llmTestMsg, setLlmTestMsg] = useState<string | null>(null);
   const [fetchingModels, setFetchingModels] = useState(false);
 
-  const [rightTab, setRightTab] = useState<'audit' | 'snapshots' | 'jobs'>(initialTab);
+  const [rightTab, setRightTab] = useState<'audit' | 'snapshots' | 'jobs' | 'kernel'>(initialTab);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'tier2' | 'denied'>('all');
 
@@ -81,16 +86,37 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   const [snapBusy, setSnapBusy] = useState(false);
   const [jobs, setJobs] = useState<BackgroundJob[]>([]);
 
+  const [kernelStats, setKernelStats] = useState<KernelStats | null>(null);
+  const [triggerRules, setTriggerRules] = useState<AmbientTriggerRule[]>([]);
+  const [triggerEvents, setTriggerEvents] = useState<AmbientEvent[]>([]);
+  const [a2aMessages, setA2AMessages] = useState<A2AMessage[]>([]);
+  const [a2aTopic, setA2ATopic] = useState('task');
+  const [a2aText, setA2AText] = useState('');
+  const [semName, setSemName] = useState('');
+  const [semQuery, setSemQuery] = useState('');
+  const [mcpServers, setMcpServers] = useState<McpServerEntry[]>([]);
+  const [mcpName, setMcpName] = useState('');
+  const [mcpEndpoint, setMcpEndpoint] = useState('');
+
   const loadAuxData = useCallback(async () => {
     try {
-      const [stats, snaps, jobList] = await Promise.all([
+      const [stats, snaps, jobList, kStats, trig, a2a, mcps] = await Promise.all([
         ipc.getMemoryStats().catch(() => null),
         ipc.listSnapshots().catch(() => []),
         ipc.listJobs().catch(() => []),
+        ipc.getKernelStats().catch(() => null),
+        ipc.listTriggers().catch(() => ({ rules: [], events: [] })),
+        ipc.readA2A(15).catch(() => []),
+        ipc.listMcpServers().catch(() => []),
       ]);
       if (stats) setMemoryStats(stats);
       setSnapshots(snaps);
       setJobs(jobList);
+      if (kStats) setKernelStats(kStats);
+      setTriggerRules(trig.rules);
+      setTriggerEvents(trig.events);
+      setA2AMessages(a2a);
+      setMcpServers(mcps);
     } catch {
       // ignore offline
     }
@@ -497,6 +523,16 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
               >
                 Görevler ({jobs.length})
               </button>
+              <button
+                type="button"
+                className={`audit-filter-btn ${rightTab === 'kernel' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setRightTab('kernel');
+                  void loadAuxData();
+                }}
+              >
+                AIOS Çekirdek
+              </button>
             </div>
           </div>
 
@@ -683,6 +719,221 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                     </tbody>
                   </table>
                 )}
+              </div>
+            )}
+
+            {rightTab === 'kernel' && (
+              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* AIOS Scheduler & Context Stats */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
+                  <div className="card-item">
+                    <div className="kicker-text" style={{ fontSize: 10 }}>ZAMANLAYICI</div>
+                    <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>
+                      {kernelStats ? `${kernelStats.scheduler.active_slots}/${kernelStats.scheduler.max_concurrency}` : '—'}
+                    </div>
+                  </div>
+                  <div className="card-item">
+                    <div className="kicker-text" style={{ fontSize: 10 }}>TOPLAM TOKEN</div>
+                    <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>
+                      {kernelStats ? kernelStats.scheduler.total_tokens : 0}
+                    </div>
+                  </div>
+                  <div className="card-item">
+                    <div className="kicker-text" style={{ fontSize: 10 }}>BAĞLAM SAYFASI</div>
+                    <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>
+                      {kernelStats ? kernelStats.contexts_count : 0}
+                    </div>
+                  </div>
+                  <div className="card-item">
+                    <div className="kicker-text" style={{ fontSize: 10 }}>A2A MESAJI</div>
+                    <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>
+                      {kernelStats ? kernelStats.blackboard_count : 0}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Proactive Ambient Triggers */}
+                <div>
+                  <div className="kicker-text" style={{ marginBottom: 8 }}>PROAKTİF AMBIENT TETİKLEYİCİLER</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {triggerRules.map((rule) => (
+                      <div key={rule.id} className="card-item" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>{rule.name}</div>
+                          <div style={{ fontSize: 12, color: '#64748b' }}>{rule.description}</div>
+                        </div>
+                        <button
+                          type="button"
+                          className={`toggle-switch ${rule.enabled ? 'is-on' : ''}`}
+                          onClick={() => {
+                            void ipc.toggleTrigger(rule.id, !rule.enabled).then(() => void loadAuxData());
+                          }}
+                          role="switch"
+                          aria-checked={rule.enabled}
+                        >
+                          <span className="toggle-thumb" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  {triggerEvents.length > 0 && (
+                    <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {triggerEvents.slice(0, 5).map((ev) => (
+                        <div key={ev.id} className="card-item" style={{ background: ev.severity === 'warning' ? '#fffbeb' : '#f8fafc' }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700 }}>{ev.title}</div>
+                          <div style={{ fontSize: 12, color: '#475569' }}>{ev.detail}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Semantic Virtual Folders (~/Semantic/) */}
+                <div>
+                  <div className="kicker-text" style={{ marginBottom: 8 }}>ANLAMSAL SANAL KLASÖR (~/Semantic/)</div>
+                  <form
+                    style={{ display: 'flex', gap: 8 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!semName.trim() || !semQuery.trim()) return;
+                      void ipc.createSemanticView(semName.trim(), semQuery.trim()).then((r) => {
+                        onStatusNotice(r.summary);
+                        setSemName('');
+                        setSemQuery('');
+                      });
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="settings-input"
+                      style={{ width: 160 }}
+                      value={semName}
+                      onChange={(e) => setSemName(e.target.value)}
+                      placeholder="Klasör adı (Faturalar)"
+                    />
+                    <input
+                      type="text"
+                      className="settings-input"
+                      value={semQuery}
+                      onChange={(e) => setSemQuery(e.target.value)}
+                      placeholder="Anlamsal arama sorgusu..."
+                    />
+                    <button type="submit" className="btn-dark-pill" style={{ height: 36, padding: '0 14px', fontSize: 12, flexShrink: 0 }}>
+                      Oluştur
+                    </button>
+                  </form>
+                </div>
+
+                {/* A2A Shared Blackboard */}
+                <div>
+                  <div className="kicker-text" style={{ marginBottom: 8 }}>A2A PAYLAŞILAN GÖREV TAHTASI (BLACKBOARD)</div>
+                  <form
+                    style={{ display: 'flex', gap: 8, marginBottom: 8 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!a2aText.trim()) return;
+                      void ipc.postA2A('user-shell', '*', a2aTopic || 'task', { text: a2aText.trim() }).then(() => {
+                        setA2AText('');
+                        void loadAuxData();
+                      });
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="settings-input"
+                      style={{ width: 120 }}
+                      value={a2aTopic}
+                      onChange={(e) => setA2ATopic(e.target.value)}
+                      placeholder="Konu"
+                    />
+                    <input
+                      type="text"
+                      className="settings-input"
+                      value={a2aText}
+                      onChange={(e) => setA2AText(e.target.value)}
+                      placeholder="Ajanlara (claude-code, opencode, codex...) not bırak..."
+                    />
+                    <button type="submit" className="btn-dark-pill" style={{ height: 36, padding: '0 14px', fontSize: 12, flexShrink: 0 }}>
+                      Yayınla
+                    </button>
+                  </form>
+                  {a2aMessages.length === 0 ? (
+                    <div style={{ fontSize: 12, color: '#64748b' }}>Henüz A2A mesajı yok.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {a2aMessages.slice(0, 6).map((m) => (
+                        <div key={m.id} className="card-item" style={{ fontSize: 12 }}>
+                          <strong>{m.from_agent} → {m.to_agent}</strong> <span className="pkg-method-chip">{m.topic}</span>
+                          <div className="mono" style={{ marginTop: 3, color: '#334155' }}>
+                            {typeof m.payload === 'string' ? m.payload : JSON.stringify(m.payload)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* External MCP Server Registry */}
+                <div>
+                  <div className="kicker-text" style={{ marginBottom: 8 }}>HARİCİ MCP SUNUCULARI ({mcpServers.length})</div>
+                  <form
+                    style={{ display: 'flex', gap: 8, marginBottom: 8 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!mcpName.trim() || !mcpEndpoint.trim()) return;
+                      const id = mcpName.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+                      void ipc
+                        .upsertMcpServer({
+                          id,
+                          name: mcpName.trim(),
+                          transport: mcpEndpoint.startsWith('http') ? 'http' : 'stdio',
+                          endpoint: mcpEndpoint.trim(),
+                          enabled: true,
+                        })
+                        .then(() => {
+                          setMcpName('');
+                          setMcpEndpoint('');
+                          onStatusNotice(`MCP sunucusu eklendi: ${mcpName.trim()}`);
+                          void loadAuxData();
+                        });
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="settings-input"
+                      style={{ width: 150 }}
+                      value={mcpName}
+                      onChange={(e) => setMcpName(e.target.value)}
+                      placeholder="Ad (GitHub MCP)"
+                    />
+                    <input
+                      type="text"
+                      className="settings-input mono"
+                      value={mcpEndpoint}
+                      onChange={(e) => setMcpEndpoint(e.target.value)}
+                      placeholder="http://... veya npx -y @modelcontextprotocol/..."
+                    />
+                    <button type="submit" className="btn-dark-pill" style={{ height: 36, padding: '0 14px', fontSize: 12, flexShrink: 0 }}>
+                      Ekle
+                    </button>
+                  </form>
+                  {mcpServers.map((s) => (
+                    <div key={s.id} className="card-item" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <div style={{ fontSize: 12 }}>
+                        <strong>{s.name}</strong> <span className="pkg-method-chip">{s.transport}</span>
+                        <div className="mono" style={{ color: '#475569' }}>{s.endpoint}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="audit-filter-btn"
+                        style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                        onClick={() => void ipc.removeMcpServer(s.id).then(() => void loadAuxData())}
+                      >
+                        Sil
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>

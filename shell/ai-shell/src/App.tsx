@@ -82,7 +82,7 @@ export const App: React.FC = () => {
   const [quickControlOpen, setQuickControlOpen] = useState(false);
   const [packagePickerOpen, setPackagePickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'audit' | 'snapshots' | 'jobs'>('audit');
+  const [settingsTab, setSettingsTab] = useState<'audit' | 'snapshots' | 'jobs' | 'kernel'>('audit');
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [clockText, setClockText] = useState(() => formatClock(new Date()));
@@ -337,6 +337,31 @@ export const App: React.FC = () => {
         const prompt = trimmed.replace(/^\/(ekran|screen)\s*/i, '').trim();
         setPaletteQuery('');
         await handleAnalyzeScreen(prompt);
+        return;
+      }
+      if (lower.startsWith('/recall ') || lower.startsWith('/hatirla ') || lower.startsWith('/hatırla ')) {
+        const q = trimmed.replace(/^\/(recall|hatirla|hatırla)\s+/i, '').trim();
+        if (!q) return;
+        setSearchingMemory(true);
+        try {
+          const hits = await ipc.recallMemory(q, 8);
+          setMemoryHits(hits);
+          if (hits.length === 0) setStatusNotice(`"${q}" için oturum anısı bulunamadı.`);
+        } finally {
+          setSearchingMemory(false);
+        }
+        return;
+      }
+      if (lower.startsWith('/semantic ')) {
+        const rest = trimmed.replace(/^\/semantic\s+/i, '').trim();
+        const [viewName, ...qParts] = rest.split(/\s+/);
+        const semQ = qParts.join(' ').trim();
+        if (viewName && semQ) {
+          setPaletteOpen(false);
+          setPaletteQuery('');
+          const res = await ipc.createSemanticView(viewName, semQ);
+          setStatusNotice(res.summary);
+        }
         return;
       }
       if (lower.startsWith('/search ') || lower.startsWith('/ara ')) {

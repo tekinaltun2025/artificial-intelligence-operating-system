@@ -20,6 +20,17 @@ profile opt.aios.bin.voiced /opt/aios/bin/voiced flags=(attach_disconnected) {
   /opt/aios/bin/voiced mr,
   /opt/aios/** r,
 
+  # Real PipeWire capture/playback, Whisper STT, Piper & espeak-ng TTS engines
+  /usr/bin/pw-record rix,
+  /usr/bin/pw-play rix,
+  /usr/bin/espeak-ng rix,
+  /usr/local/bin/piper rix,
+  /usr/local/bin/whisper-cli rix,
+  owner @{HOME}/.local/bin/piper rix,
+  owner @{HOME}/.local/bin/whisper-cli rix,
+  owner @{HOME}/.local/share/aios/piper/** rmix,
+  /usr/share/espeak-ng-data/** r,
+
   # Runtime sockets and temporary workspace
   owner /run/user/*/aios/ rw,
   owner /run/user/*/aios/** rw,

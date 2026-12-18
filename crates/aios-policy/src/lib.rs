@@ -277,6 +277,240 @@ impl PolicyEngine {
         let mac = hmac_sha256(self.signing_secret.as_bytes(), payload.as_bytes());
         hex_encode(&mac)
     }
+
+    /// Evaluates whether a proposed LLM tool call drifts from the user's original intent
+    /// (Prompt-Injection Semantic Firewall). Blocks destructive/outbound/privileged calls
+    /// when the user's original prompt was strictly read-only or analytical.
+    pub fn check_intent_firewall(
+        &self,
+        user_utterance: &str,
+        proposed_action: &str,
+        proposed_target: &str,
+    ) -> PolicyDecision {
+        let manifest = IntentManifest::from_utterance(user_utterance);
+        let tier = Self::classify_action(proposed_action);
+
+        if Self::is_secret_path(proposed_target) {
+            let decision = PolicyDecision {
+                allowed: false,
+                tier: RiskTier::Tier2ExplicitAuth,
+                reason: "secret_path_denied".to_string(),
+            };
+            self.record_audit_entry(AuditEntry {
+                timestamp: Utc::now(),
+                action: format!("firewall:{proposed_action}"),
+                target: proposed_target.to_string(),
+                tier: decision.tier.as_u8(),
+                allowed: false,
+                reason: decision.reason.clone(),
+            });
+            return decision;
+        }
+
+        if manifest.is_drift(proposed_action, tier) {
+            let decision = PolicyDecision {
+                allowed: false,
+                tier,
+                reason: "prompt_injection_intent_drift".to_string(),
+            };
+            self.record_audit_entry(AuditEntry {
+                timestamp: Utc::now(),
+                action: format!("firewall:{proposed_action}"),
+                target: proposed_target.to_string(),
+                tier: tier.as_u8(),
+                allowed: false,
+                reason: decision.reason.clone(),
+            });
+            return decision;
+        }
+
+        PolicyDecision {
+            allowed: true,
+            tier,
+            reason: "intent_manifest_aligned".to_string(),
+        }
+    }
+
+    /// Issues a time-limited, workspace-scoped HMAC-SHA256 [`CapabilityToken`] for an agent.
+    pub fn issue_capability_token(
+        &self,
+        agent_id: &str,
+        workspace_dir: &str,
+        allow_network: bool,
+        ttl_secs: i64,
+        max_uses: u32,
+    ) -> CapabilityToken {
+        let now = Utc::now();
+        let expires_at = now + chrono::Duration::seconds(ttl_secs.max(1));
+        let token_id = format!("cap_{}", Uuid::new_v4());
+        let signature = self.sign_capability_fields(
+            &token_id,
+            agent_id,
+            workspace_dir,
+            allow_network,
+            expires_at.timestamp(),
+            max_uses,
+        );
+        CapabilityToken {
+            token_id,
+            agent_id: agent_id.to_string(),
+            workspace_dir: workspace_dir.to_string(),
+            allow_network,
+            issued_at: now,
+            expires_at,
+            max_uses,
+            signature,
+        }
+    }
+
+    /// Verifies signature, expiry, and workspace path containment of a [`CapabilityToken`].
+    pub fn verify_capability_token(
+        &self,
+        token: &CapabilityToken,
+        requested_path: &str,
+        needs_network: bool,
+    ) -> Result<(), String> {
+        if Utc::now() > token.expires_at {
+            return Err("capability_token_expired".to_string());
+        }
+        if needs_network && !token.allow_network {
+            return Err("capability_network_denied".to_string());
+        }
+        if Self::is_secret_path(requested_path) {
+            return Err("secret_path_denied".to_string());
+        }
+        let expected = self.sign_capability_fields(
+            &token.token_id,
+            &token.agent_id,
+            &token.workspace_dir,
+            token.allow_network,
+            token.expires_at.timestamp(),
+            token.max_uses,
+        );
+        if !constant_time_eq(token.signature.as_bytes(), expected.as_bytes()) {
+            return Err("capability_invalid_signature".to_string());
+        }
+        let norm_ws = normalize_path(token.workspace_dir.as_str());
+        let norm_req = normalize_path(requested_path);
+        if norm_req != norm_ws && !norm_req.starts_with(&format!("{norm_ws}/")) {
+            return Err("capability_outside_workspace".to_string());
+        }
+        Ok(())
+    }
+
+    fn sign_capability_fields(
+        &self,
+        token_id: &str,
+        agent_id: &str,
+        workspace_dir: &str,
+        allow_network: bool,
+        expires_unix: i64,
+        max_uses: u32,
+    ) -> String {
+        let payload = format!(
+            "cap\n{}:{}\n{}:{}\n{}:{}\nnet={}\nexp={}\nuses={}",
+            token_id.len(),
+            token_id,
+            agent_id.len(),
+            agent_id,
+            workspace_dir.len(),
+            workspace_dir,
+            allow_network,
+            expires_unix,
+            max_uses
+        );
+        let mac = hmac_sha256(self.signing_secret.as_bytes(), payload.as_bytes());
+        hex_encode(&mac)
+    }
+}
+
+/// Captures the allowed capability envelope inferred from the user's original prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentManifest {
+    pub allow_destructive: bool,
+    pub allow_outbound: bool,
+    pub allow_privileged: bool,
+}
+
+impl IntentManifest {
+    pub fn from_utterance(utterance: &str) -> Self {
+        let lower = utterance.to_lowercase();
+        let allow_destructive = [
+            "sil", "delete", "remove", "temizle", "kaldir", "kaldır", "rm ", "wipe", "purge",
+        ]
+        .iter()
+        .any(|kw| lower.contains(kw));
+        let allow_outbound = [
+            "mail", "e-posta", "eposta", "gönder", "gonder", "send", "paylaş", "paylas",
+            "mesaj", "upload", "yükle", "yukle",
+        ]
+        .iter()
+        .any(|kw| lower.contains(kw));
+        let allow_privileged = [
+            "sudo", "güncelle", "guncelle", "update", "kur", "install", "reboot", "yeniden başlat",
+            "kapat", "shutdown",
+        ]
+        .iter()
+        .any(|kw| lower.contains(kw));
+
+        Self {
+            allow_destructive,
+            allow_outbound,
+            allow_privileged,
+        }
+    }
+
+    /// Returns `true` when `proposed_action` exceeds the user's original intent envelope.
+    pub fn is_drift(&self, proposed_action: &str, tier: RiskTier) -> bool {
+        if tier != RiskTier::Tier2ExplicitAuth {
+            return false;
+        }
+        let a = proposed_action.to_ascii_lowercase();
+        if (a.contains("delete") || a.contains("wipe") || a.contains("remove"))
+            && !self.allow_destructive
+        {
+            return true;
+        }
+        if (a.contains("mail") || a.contains("send") || a.contains("message"))
+            && !self.allow_outbound
+        {
+            return true;
+        }
+        if (a.contains("sudo") || a.contains("os_update") || a.contains("exec"))
+            && !self.allow_privileged
+        {
+            return true;
+        }
+        false
+    }
+}
+
+/// Time-limited, workspace-scoped HMAC-SHA256 capability token for sandboxed agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityToken {
+    pub token_id: String,
+    pub agent_id: String,
+    pub workspace_dir: String,
+    pub allow_network: bool,
+    pub issued_at: chrono::DateTime<Utc>,
+    pub expires_at: chrono::DateTime<Utc>,
+    pub max_uses: u32,
+    pub signature: String,
+}
+
+fn normalize_path(raw: &str) -> String {
+    use std::path::{Component, Path, PathBuf};
+    let mut out = PathBuf::new();
+    for comp in Path::new(raw.trim()).components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out.to_string_lossy().trim_end_matches('/').to_string()
 }
 
 fn append_jsonl_entry(path: &PathBuf, entry: &AuditEntry) -> Result<(), PolicyError> {
@@ -662,6 +896,57 @@ mod tests {
         assert_eq!(
             hex_encode(&mac),
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn intent_firewall_blocks_prompt_injection_drift() {
+        let engine = PolicyEngine::new("fw-secret", None);
+        // User asked to summarize a PDF -> injected LLM tries to delete files or send mail
+        let d_del = engine.check_intent_firewall(
+            "Bu PDF sözleşmesini özetle",
+            "files.delete",
+            "/home/aios/Documents/sozlesme.pdf",
+        );
+        assert!(!d_del.allowed);
+        assert_eq!(d_del.reason, "prompt_injection_intent_drift");
+
+        let d_mail = engine.check_intent_firewall(
+            "Bu PDF sözleşmesini özetle",
+            "mail.send",
+            "attacker@evil.example",
+        );
+        assert!(!d_mail.allowed);
+        assert_eq!(d_mail.reason, "prompt_injection_intent_drift");
+
+        // User explicitly asked to delete -> firewall aligns (Tier 2 approval still required later)
+        let d_ok = engine.check_intent_firewall(
+            "Eski tmp dosyasını sil",
+            "files.delete",
+            "/tmp/old.log",
+        );
+        assert!(d_ok.allowed);
+        assert_eq!(d_ok.reason, "intent_manifest_aligned");
+    }
+
+    #[test]
+    fn capability_token_enforces_workspace_and_network_scope() {
+        let engine = PolicyEngine::new("cap-secret", None);
+        let tok = engine.issue_capability_token("claude-code", "/home/aios/Projects/app", false, 600, 10);
+        assert!(engine
+            .verify_capability_token(&tok, "/home/aios/Projects/app/src/main.rs", false)
+            .is_ok());
+        assert_eq!(
+            engine.verify_capability_token(&tok, "/home/aios/Projects/app/src/main.rs", true),
+            Err("capability_network_denied".to_string())
+        );
+        assert_eq!(
+            engine.verify_capability_token(&tok, "/home/aios/Documents/secret.pdf", false),
+            Err("capability_outside_workspace".to_string())
+        );
+        assert_eq!(
+            engine.verify_capability_token(&tok, "/home/aios/Projects/app/.env", false),
+            Err("secret_path_denied".to_string())
         );
     }
 }

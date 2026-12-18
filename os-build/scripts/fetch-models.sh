@@ -92,4 +92,54 @@ for entry in "${MODEL_ASSETS[@]}"; do
   download_file "$url" "${MODEL_DIR}/${rel_path}"
 done
 
+install_voice_engines() {
+  local bin_dir="${HOME}/.local/bin"
+  local piper_root="${HOME}/.local/share/aios/piper"
+  mkdir -p "${bin_dir}" "${piper_root}"
+
+  if ! command -v piper >/dev/null 2>&1 && [[ ! -x "${bin_dir}/piper" ]]; then
+    local piper_url="https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      echo "[dry-run] install piper binary from ${piper_url}"
+    else
+      echo "[fetch-models] Installing Piper TTS binary..."
+      local tmp_tgz="/tmp/aios-piper-x86_64.tar.gz"
+      if curl -fSL --retry 3 --connect-timeout 15 -o "${tmp_tgz}" "${piper_url}"; then
+        tar -xzf "${tmp_tgz}" -C "${piper_root}"
+        rm -f "${tmp_tgz}"
+        if [[ -x "${piper_root}/piper/piper" ]]; then
+          ln -sf "${piper_root}/piper/piper" "${bin_dir}/piper"
+          echo "[fetch-models] Installed piper -> ${bin_dir}/piper"
+        fi
+      fi
+    fi
+  fi
+
+  if ! command -v whisper-cli >/dev/null 2>&1 && [[ ! -x "${bin_dir}/whisper-cli" ]]; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      echo "[dry-run] build whisper-cli from https://github.com/ggml-org/whisper.cpp"
+    elif command -v git >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1; then
+      echo "[fetch-models] Building whisper-cli (whisper.cpp)..."
+      local src_dir="/tmp/aios-whisper-cpp"
+      rm -rf "${src_dir}"
+      if git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git "${src_dir}"; then
+        if cmake -S "${src_dir}" -B "${src_dir}/build" -DCMAKE_BUILD_TYPE=Release && \
+           cmake --build "${src_dir}/build" --target whisper-cli -j"$(nproc 2>/dev/null || echo 2)"; then
+          local built_bin=""
+          for cand in "${src_dir}/build/bin/whisper-cli" "${src_dir}/build/whisper-cli"; do
+            [[ -x "$cand" ]] && built_bin="$cand" && break
+          done
+          if [[ -n "$built_bin" ]]; then
+            install -m 0755 "$built_bin" "${bin_dir}/whisper-cli"
+            echo "[fetch-models] Installed whisper-cli -> ${bin_dir}/whisper-cli"
+          fi
+        fi
+        rm -rf "${src_dir}"
+      fi
+    fi
+  fi
+}
+
+install_voice_engines
+
 echo "[fetch-models] Complete."

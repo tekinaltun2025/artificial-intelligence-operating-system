@@ -84,8 +84,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let daemon = Arc::new(daemon);
 
-    let server_handle = daemon.serve_uds(socket_path.clone()).await?;
+    let server_handle = daemon.clone().serve_uds(socket_path.clone()).await?;
     info!("os-agentd ready on {}", socket_path.display());
+
+    // Background proactive ambient trigger loop (evaluates real battery, ~/Downloads, systemd)
+    let trigger_daemon = Arc::clone(&daemon);
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            trigger_daemon.tick_proactive_triggers().await;
+        }
+    });
 
     tokio::select! {
         res = server_handle => {

@@ -4,6 +4,7 @@
 pub mod advanced;
 pub mod catalog;
 pub mod dbus_bridge;
+pub mod kernel;
 pub mod llm;
 pub mod mcp;
 pub mod surface;
@@ -480,6 +481,11 @@ pub struct AgentDaemon {
     config_path: PathBuf,
     mcp: mcp::McpRegistry,
     jobs: Arc<advanced::JobTracker>,
+    scheduler: Arc<kernel::AgentScheduler>,
+    contexts: kernel::ContextStore,
+    blackboard: Arc<kernel::Blackboard>,
+    mcp_servers: Arc<kernel::McpServerStore>,
+    triggers: Arc<kernel::AmbientTriggers>,
 }
 
 impl AgentDaemon {
@@ -500,6 +506,11 @@ impl AgentDaemon {
             config_path,
             mcp: mcp::McpRegistry::new(),
             jobs: Arc::new(advanced::JobTracker::new()),
+            scheduler: Arc::new(kernel::AgentScheduler::new(2)),
+            contexts: kernel::ContextStore::from_env(),
+            blackboard: Arc::new(kernel::Blackboard::from_env()),
+            mcp_servers: Arc::new(kernel::McpServerStore::from_env()),
+            triggers: Arc::new(kernel::AmbientTriggers::from_env()),
         }
     }
 
@@ -701,6 +712,7 @@ impl AgentDaemon {
         let mcp_tools = self.mcp.list_tools().to_vec();
         let (tpm2_present, biometric_available) = advanced::probe_hardware_security();
         let active_jobs = self.jobs.active_count();
+        self.triggers.evaluate_live(battery_percent, &battery_state);
 
         AgentTelemetry {
             battery_percent,
@@ -769,6 +781,10 @@ impl AgentDaemon {
             .expect("llm_router RwLock poisoned")
             .clone();
         if let Some(ref router) = active_router {
+            let _sched_permit = self
+                .scheduler
+                .acquire(kernel::AgentPriority::Interactive)
+                .await;
             let low_battery = if router.low_battery_local_only() {
                 matches!(self.tools.get_battery().await, Ok((pct, _)) if pct < 20)
             } else {
@@ -793,7 +809,33 @@ impl AgentDaemon {
 
             match llm_result {
                 Ok((tier, mut resp)) => {
-                    info!(?tier, "os-agentd handled open-ended turn via hybrid LLM router");
+                    let est_tokens = ((req.utterance.len() + resp.spoken_text.len()) / 4).max(16) as u64;
+                    self.scheduler.record_tokens("os-agentd", est_tokens);
+                    info!(?tier, est_tokens, "os-agentd handled open-ended turn via hybrid LLM router");
+
+                    // Intent Manifest & Prompt-Injection Semantic Firewall
+                    for card in &resp.cards {
+                        for action in &card.actions {
+                            if let Some(ref tool_name) = action.tool {
+                                let target = action.target.as_deref().unwrap_or("");
+                                let fw = self.policy.check_intent_firewall(
+                                    &req.utterance,
+                                    tool_name,
+                                    target,
+                                );
+                                if !fw.allowed && fw.reason == "prompt_injection_intent_drift" {
+                                    return denied_card_response(
+                                        turn_id,
+                                        req.silent_mode,
+                                        tool_name,
+                                        target,
+                                        fw.reason,
+                                    );
+                                }
+                            }
+                        }
+                    }
+
                     if let Some(denied) = sanitize_llm_response(
                         &self.policy,
                         &turn_id,
@@ -803,6 +845,8 @@ impl AgentDaemon {
                     ) {
                         return denied;
                     }
+                    self.record_episodic_memory(&req.utterance, &resp.spoken_text)
+                        .await;
                     return resp;
                 }
                 Err(err) => {
@@ -1722,6 +1766,40 @@ impl AgentDaemon {
         }
     }
 
+    /// Persists a non-secret episodic recall record into `memoryd` when connected.
+    async fn record_episodic_memory(&self, utterance: &str, response_text: &str) {
+        let Some(ref sock) = self.memory_socket else {
+            return;
+        };
+        if PolicyEngine::is_secret_path(utterance) || utterance.trim().len() < 4 {
+            return;
+        }
+        let now = chrono::Utc::now();
+        let id = format!("episodic-{}", &Uuid::new_v4().to_string()[..8]);
+        let doc = serde_json::json!({
+            "document": {
+                "id": id,
+                "path": format!("recall://{id}"),
+                "title": format!("Oturum Anısı: {}", utterance.chars().take(64).collect::<String>()),
+                "content": format!("İstek: {utterance}\nYanıt: {response_text}"),
+                "tags": ["episodic", "recall"],
+                "updated_at": now.to_rfc3339(),
+            }
+        });
+        let req = JsonRpcRequest::new("memory.index", doc);
+        let _ = uds_rpc_call(sock, &req).await;
+    }
+
+    /// Evaluates proactive ambient triggers against live battery/downloads/services.
+    pub async fn tick_proactive_triggers(&self) {
+        let (pct, state) = self
+            .tools
+            .get_battery()
+            .await
+            .unwrap_or((100, "Unknown".to_string()));
+        self.triggers.evaluate_live(pct, &state);
+    }
+
     /// Issue an approval token for a requested action & target, refusing secret paths or tier downgrades.
     pub fn approve_action(&self, req: &AgentApproveRequest) -> Result<ApprovalToken, (i32, String)> {
         if PolicyEngine::is_secret_path(&req.target) {
@@ -2086,6 +2164,124 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
         "agent.list_jobs" => {
             let jobs = daemon.jobs.list();
             JsonRpcResponse::ok(req.id, serde_json::json!({ "jobs": jobs }))
+        }
+        "agent.kernel_stats" => JsonRpcResponse::ok(
+            req.id,
+            serde_json::json!({
+                "scheduler": daemon.scheduler.stats(),
+                "contexts_count": daemon.contexts.list_contexts().len(),
+                "blackboard_count": daemon.blackboard.read(None, None, 100).len(),
+                "mcp_servers_count": daemon.mcp_servers.list().len(),
+                "trigger_events_count": daemon.triggers.list_events().len(),
+            }),
+        ),
+        "agent.context_save" => {
+            let ctx_id = req.params.get("context_id").and_then(|v| v.as_str()).unwrap_or("");
+            let agent_id = req.params.get("agent_id").and_then(|v| v.as_str()).unwrap_or("os-agentd");
+            let msgs: Vec<kernel::ContextMessage> = req
+                .params
+                .get("messages")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            match daemon.contexts.save_context(ctx_id, agent_id, msgs) {
+                Ok(page) => JsonRpcResponse::ok(req.id, serde_json::to_value(page).unwrap_or_default()),
+                Err(e) => JsonRpcResponse::err(req.id, -32602, e, None),
+            }
+        }
+        "agent.context_restore" => {
+            let ctx_id = req.params.get("context_id").and_then(|v| v.as_str()).unwrap_or("");
+            match daemon.contexts.restore_context(ctx_id) {
+                Ok(page) => JsonRpcResponse::ok(req.id, serde_json::to_value(page).unwrap_or_default()),
+                Err(e) => JsonRpcResponse::err(req.id, -32000, e, None),
+            }
+        }
+        "agent.context_list" => {
+            let list = daemon.contexts.list_contexts();
+            JsonRpcResponse::ok(req.id, serde_json::json!({ "contexts": list }))
+        }
+        "agent.a2a_post" => {
+            let from = req.params.get("from_agent").and_then(|v| v.as_str()).unwrap_or("os-agentd");
+            let to = req.params.get("to_agent").and_then(|v| v.as_str()).unwrap_or("*");
+            let topic = req.params.get("topic").and_then(|v| v.as_str()).unwrap_or("general");
+            let payload = req.params.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+            match daemon.blackboard.post(from, to, topic, payload) {
+                Ok(msg) => JsonRpcResponse::ok(req.id, serde_json::to_value(msg).unwrap_or_default()),
+                Err(e) => JsonRpcResponse::err(req.id, -32602, e, None),
+            }
+        }
+        "agent.a2a_read" => {
+            let topic = req.params.get("topic").and_then(|v| v.as_str());
+            let to = req.params.get("to_agent").and_then(|v| v.as_str());
+            let limit = req.params.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+            let messages = daemon.blackboard.read(topic, to, limit);
+            JsonRpcResponse::ok(req.id, serde_json::json!({ "messages": messages }))
+        }
+        "agent.mcp_list" => {
+            let servers = daemon.mcp_servers.list();
+            JsonRpcResponse::ok(req.id, serde_json::json!({ "servers": servers }))
+        }
+        "agent.mcp_upsert" => match serde_json::from_value::<kernel::McpServerEntry>(req.params) {
+            Ok(entry) => match daemon.mcp_servers.upsert(entry) {
+                Ok(saved) => JsonRpcResponse::ok(req.id, serde_json::to_value(saved).unwrap_or_default()),
+                Err(e) => JsonRpcResponse::err(req.id, -32602, e, None),
+            },
+            Err(e) => JsonRpcResponse::err(req.id, -32602, format!("Invalid MCP server: {e}"), None),
+        },
+        "agent.mcp_remove" => {
+            let id = req.params.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let removed = daemon.mcp_servers.remove(id);
+            JsonRpcResponse::ok(req.id, serde_json::json!({ "ok": removed }))
+        }
+        "agent.capability_issue" => {
+            let agent_id = req.params.get("agent_id").and_then(|v| v.as_str()).unwrap_or("agent");
+            let workspace = req.params.get("workspace_dir").and_then(|v| v.as_str()).unwrap_or("");
+            let allow_net = req.params.get("allow_network").and_then(|v| v.as_bool()).unwrap_or(false);
+            let ttl_secs = req.params.get("ttl_secs").and_then(|v| v.as_i64()).unwrap_or(600);
+            let max_uses = req.params.get("max_uses").and_then(|v| v.as_u64()).unwrap_or(25) as u32;
+            if workspace.trim().is_empty() || PolicyEngine::is_secret_path(workspace) {
+                return JsonRpcResponse::err(req.id, -32003, "Geçersiz veya gizli çalışma dizini", None);
+            }
+            let tok = daemon
+                .policy
+                .issue_capability_token(agent_id, workspace, allow_net, ttl_secs, max_uses);
+            JsonRpcResponse::ok(req.id, serde_json::to_value(tok).unwrap_or_default())
+        }
+        "agent.list_triggers" => JsonRpcResponse::ok(
+            req.id,
+            serde_json::json!({
+                "rules": daemon.triggers.list_rules(),
+                "events": daemon.triggers.list_events(),
+            }),
+        ),
+        "agent.toggle_trigger" => {
+            let id = req.params.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let enabled = req.params.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            match daemon.triggers.toggle_rule(id, enabled) {
+                Ok(rule) => JsonRpcResponse::ok(req.id, serde_json::to_value(rule).unwrap_or_default()),
+                Err(e) => JsonRpcResponse::err(req.id, -32602, e, None),
+            }
+        }
+        "agent.semantic_view_create" => {
+            let name = req.params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let query = req.params.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            if name.trim().is_empty() || query.trim().is_empty() {
+                return JsonRpcResponse::err(req.id, -32602, "name ve query zorunludur", None);
+            }
+            let hits = daemon.search_memory(query).await;
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+            let base = PathBuf::from(home).join("Semantic");
+            match kernel::materialize_semantic_view(&base, name, &hits) {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32000, e, None),
+            }
+        }
+        "agent.recall" => {
+            let query = req.params.get("query").and_then(|v| v.as_str()).unwrap_or("Oturum");
+            let limit = req.params.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+            let mut hits = daemon.search_memory(query).await;
+            hits.truncate(limit);
+            JsonRpcResponse::ok(req.id, serde_json::json!({ "hits": hits }))
         }
         other => JsonRpcResponse::err(req.id, -32601, format!("Method not found: {other}"), None),
     }

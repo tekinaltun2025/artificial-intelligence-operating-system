@@ -458,6 +458,42 @@ impl TtsEngine for PiperTtsEngine {
             });
         }
 
+        let model_ready = self
+            .voice_model
+            .as_ref()
+            .is_some_and(|p| p.exists());
+
+        if self.piper_args.is_none() && !model_ready {
+            // Instant built-in Turkish/English TTS fallback via espeak-ng before neural models are fetched
+            let mut espeak = Command::new("espeak-ng")
+                .args(["-v", "tr", text])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| {
+                    format!(
+                        "Piper modeli henüz indirilmedi ve espeak-ng başlatılamadı: {err}"
+                    )
+                })?;
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = espeak.kill().await;
+                    let _ = espeak.wait().await;
+                    return Ok(TtsOutcome::Interrupted {
+                        chunks_emitted: 1,
+                        elapsed_ms: started_at.elapsed().as_millis() as u64,
+                    });
+                }
+                status = espeak.wait() => {
+                    let _ = status;
+                    return Ok(TtsOutcome::Completed {
+                        chunks_emitted: 1,
+                        elapsed_ms: started_at.elapsed().as_millis() as u64,
+                    });
+                }
+            }
+        }
+
         let model_path = self.voice_model.as_ref().ok_or_else(|| {
             "Piper voice model is not configured (set AIOS_PIPER_MODEL)".to_string()
         })?;

@@ -42,6 +42,7 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
   const [volume, setVolume] = useState(45);
   const [timerSeconds, setTimerSeconds] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(card.type === 'media_or_timer');
+  const [tableFilter, setTableFilter] = useState('');
 
   useEffect(() => {
     if (card.type !== 'media_or_timer' || !timerRunning) return;
@@ -115,6 +116,71 @@ export const CardRenderer: React.FC<CardRendererProps> = ({
         <div className="timer-readout-box">
           <span className="timer-digits">{formatDuration(timerSeconds)}</span>
           <span className="timer-state">{timerRunning ? 'Aktif Sayaç' : 'Duraklatıldı'}</span>
+        </div>
+      )}
+
+      {card.metrics && card.metrics.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {card.metrics.map((m, i) => {
+            const pct = Math.max(0, Math.min(100, Math.round((m.value / (m.max ?? 100)) * 100)));
+            return (
+              <div key={`${card.id}-metric-${i}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600 }}>
+                  <span>{m.label}</span>
+                  <span>
+                    {m.value}
+                    {m.unit ?? ''}
+                  </span>
+                </div>
+                <div style={{ height: 6, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
+                  <div style={{ width: `${pct}%`, height: '100%', background: '#2563eb', borderRadius: 999 }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {card.table_columns && card.table_rows && card.table_rows.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input
+            type="text"
+            className="settings-input"
+            style={{ height: 30, fontSize: 12 }}
+            value={tableFilter}
+            onChange={(e) => setTableFilter(e.target.value)}
+            placeholder="Tabloda filtrele..."
+          />
+          <div style={{ overflowX: 'auto' }}>
+            <table className="audit-table">
+              <thead>
+                <tr>
+                  {card.table_columns.map((col, idx) => (
+                    <th key={idx}>{col}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {card.table_rows
+                  .filter((row) =>
+                    !tableFilter.trim()
+                      ? true
+                      : row.some((cell) =>
+                          cell.toLocaleLowerCase('tr-TR').includes(tableFilter.trim().toLocaleLowerCase('tr-TR')),
+                        ),
+                  )
+                  .map((row, rIdx) => (
+                    <tr key={rIdx}>
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} style={{ padding: '8px 6px', fontSize: 12.5 }}>
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

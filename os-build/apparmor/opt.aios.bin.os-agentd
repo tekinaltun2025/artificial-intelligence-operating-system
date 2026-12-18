@@ -26,6 +26,7 @@ profile opt.aios.bin.os-agentd /opt/aios/bin/os-agentd flags=(attach_disconnecte
   /opt/aios/bin/fetch-models.sh PUx,
   /opt/aios/bin/aether-sandbox.sh PUx,
   /opt/aios/bin/aether-snapshot.sh PUx,
+  /opt/aios/bin/aether-semantic-fs.sh PUx,
   /var/lib/aios/models/ r,
   /var/lib/aios/models/** r,
   /dev/tpmrm0 r,
@@ -33,6 +34,7 @@ profile opt.aios.bin.os-agentd /opt/aios/bin/os-agentd flags=(attach_disconnecte
   # System hardware control utilities (Tier 0 / Tier 1)
   /usr/bin/grim rix,
   /usr/bin/fprintd-list rix,
+  /usr/bin/systemctl rix,
   /usr/bin/brightnessctl rix,
   /usr/bin/wpctl rix,
   /usr/bin/nmcli rix,
@@ -40,11 +42,15 @@ profile opt.aios.bin.os-agentd /opt/aios/bin/os-agentd flags=(attach_disconnecte
   /usr/bin/upower rix,
   /usr/bin/flatpak rix,
 
-  # User config and data persistence
+  # User config, data persistence, and semantic virtual views
   owner @{HOME}/.config/aios/ rw,
   owner @{HOME}/.config/aios/** rw,
   owner @{HOME}/.local/share/aios/ rw,
   owner @{HOME}/.local/share/aios/** rw,
+  owner @{HOME}/Semantic/ rw,
+  owner @{HOME}/Semantic/** rw,
+  owner @{HOME}/Downloads/ r,
+  owner @{HOME}/Downloads/** r,
 
   # Runtime IPC sockets and temp workspaces
   owner /run/user/*/aios/ rw,

@@ -41,6 +41,13 @@ export interface CardItem {
   severity?: CardSeverity;
 }
 
+export interface CardMetric {
+  label: string;
+  value: number;
+  max?: number;
+  unit?: string;
+}
+
 export interface Card {
   id: string;
   type: CardType;
@@ -50,6 +57,9 @@ export interface Card {
   status?: string;
   items?: CardItem[];
   actions?: CardAction[];
+  table_columns?: string[];
+  table_rows?: string[][];
+  metrics?: CardMetric[];
 }
 
 export interface EmbeddedSurface {
@@ -171,6 +181,62 @@ export interface LlmTestResult {
   message: string;
 }
 
+export interface KernelStats {
+  scheduler: {
+    max_concurrency: number;
+    active_slots: number;
+    total_scheduled: number;
+    total_tokens: number;
+    per_agent_tokens: Record<string, number>;
+  };
+  contexts_count: number;
+  blackboard_count: number;
+  mcp_servers_count: number;
+  trigger_events_count: number;
+}
+
+export interface A2AMessage {
+  id: string;
+  from_agent: string;
+  to_agent: string;
+  topic: string;
+  payload: unknown;
+  created_at: string;
+}
+
+export interface McpServerEntry {
+  id: string;
+  name: string;
+  transport: string;
+  endpoint: string;
+  enabled: boolean;
+}
+
+export interface AmbientTriggerRule {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface AmbientEvent {
+  id: string;
+  rule_id: string;
+  severity: string;
+  title: string;
+  detail: string;
+  suggested_command?: string | null;
+  timestamp: string;
+}
+
+export interface SemanticViewResult {
+  ok: boolean;
+  view_name: string;
+  path: string;
+  linked_count: number;
+  summary: string;
+}
+
 export interface VoiceModelStatus {
   whisper_ready: boolean;
   piper_ready: boolean;
@@ -253,6 +319,20 @@ export type IpcRequestMethod =
   | 'agent.analyze_screen'
   | 'agent.test_llm'
   | 'agent.list_jobs'
+  | 'agent.kernel_stats'
+  | 'agent.context_save'
+  | 'agent.context_restore'
+  | 'agent.context_list'
+  | 'agent.a2a_post'
+  | 'agent.a2a_read'
+  | 'agent.mcp_list'
+  | 'agent.mcp_upsert'
+  | 'agent.mcp_remove'
+  | 'agent.capability_issue'
+  | 'agent.list_triggers'
+  | 'agent.toggle_trigger'
+  | 'agent.semantic_view_create'
+  | 'agent.recall'
   | 'memory.index'
   | 'memory.search'
   | 'memory.stats'

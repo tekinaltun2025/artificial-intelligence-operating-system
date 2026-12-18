@@ -6,10 +6,14 @@ Wants=pipewire.service wireplumber.service
 
 [Service]
 Type=simple
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:%h/.local/bin:/opt/aios/bin
 Environment=AIOS_RUN_DIR=%t/aios
 Environment=AIOS_VOICED_SOCK=%t/aios/voiced.sock
+Environment=AIOS_VOICE_BACKEND=real
 Environment=AIOS_MIC_NODE=aios_mic_clean
 Environment=AIOS_SINK_NODE=aios_speaker_ref
+Environment=AIOS_WHISPER_MODEL=/var/lib/aios/models/whisper/ggml-small.bin
+Environment=AIOS_PIPER_MODEL=/var/lib/aios/models/piper/tr_TR-dfki-medium.onnx
 ExecStartPre=/bin/mkdir -p %t/aios
 ExecStart=/opt/aios/bin/voiced
 Restart=on-failure

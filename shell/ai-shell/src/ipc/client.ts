@@ -1,7 +1,10 @@
 import type {
+  A2AMessage,
   AgentConfig,
   AgentResponse,
   AgentTurnRequest,
+  AmbientEvent,
+  AmbientTriggerRule,
   ApprovalToken,
   BackgroundJob,
   CardAction,
@@ -13,12 +16,15 @@ import type {
   JsonRpcNotification,
   JsonRpcRequest,
   JsonRpcResponse,
+  KernelStats,
   LlmTestResult,
+  McpServerEntry,
   McpToolDef,
   MemorySearchHit,
   MemorySearchResponse,
   MemoryStats,
   ScreenAnalysisResult,
+  SemanticViewResult,
   SnapshotInfo,
   SurfaceCommand,
   SystemTelemetry,
@@ -507,6 +513,56 @@ export class AiosIpcClient {
     return this.call<MemoryStats>('memory.stats', {});
   }
 
+  async getKernelStats(): Promise<KernelStats> {
+    return this.call<KernelStats>('agent.kernel_stats', {});
+  }
+
+  async readA2A(limit = 20): Promise<A2AMessage[]> {
+    const res = await this.call<{ messages?: A2AMessage[] }>('agent.a2a_read', { limit });
+    return Array.isArray(res?.messages) ? res.messages : [];
+  }
+
+  async postA2A(from_agent: string, to_agent: string, topic: string, payload: unknown): Promise<A2AMessage> {
+    return this.call<A2AMessage>('agent.a2a_post', { from_agent, to_agent, topic, payload });
+  }
+
+  async listMcpServers(): Promise<McpServerEntry[]> {
+    const res = await this.call<{ servers?: McpServerEntry[] }>('agent.mcp_list', {});
+    return Array.isArray(res?.servers) ? res.servers : [];
+  }
+
+  async upsertMcpServer(entry: McpServerEntry): Promise<McpServerEntry> {
+    return this.call<McpServerEntry>('agent.mcp_upsert', { ...entry });
+  }
+
+  async removeMcpServer(id: string): Promise<{ ok: boolean }> {
+    return this.call<{ ok: boolean }>('agent.mcp_remove', { id });
+  }
+
+  async listTriggers(): Promise<{ rules: AmbientTriggerRule[]; events: AmbientEvent[] }> {
+    const res = await this.call<{ rules?: AmbientTriggerRule[]; events?: AmbientEvent[] }>(
+      'agent.list_triggers',
+      {},
+    );
+    return {
+      rules: Array.isArray(res?.rules) ? res.rules : [],
+      events: Array.isArray(res?.events) ? res.events : [],
+    };
+  }
+
+  async toggleTrigger(id: string, enabled: boolean): Promise<AmbientTriggerRule> {
+    return this.call<AmbientTriggerRule>('agent.toggle_trigger', { id, enabled });
+  }
+
+  async createSemanticView(name: string, query: string): Promise<SemanticViewResult> {
+    return this.call<SemanticViewResult>('agent.semantic_view_create', { name, query });
+  }
+
+  async recallMemory(query: string, limit = 8): Promise<MemorySearchHit[]> {
+    const res = await this.call<{ hits?: MemorySearchHit[] }>('agent.recall', { query, limit });
+    return Array.isArray(res?.hits) ? res.hits : [];
+  }
+
   async sendSurfaceCommand(command: SurfaceCommand): Promise<{ ok: boolean }> {
     return this.call<{ ok: boolean }>('surface.command', { ...command });
   }
@@ -790,6 +846,42 @@ export class AiosIpcClient {
 
       case 'agent.list_jobs':
         return { jobs: [] };
+
+      case 'agent.kernel_stats':
+        return {
+          scheduler: {
+            max_concurrency: 2,
+            active_slots: 0,
+            total_scheduled: 0,
+            total_tokens: 0,
+            per_agent_tokens: {},
+          },
+          contexts_count: 0,
+          blackboard_count: 0,
+          mcp_servers_count: 0,
+          trigger_events_count: 0,
+        } satisfies KernelStats;
+
+      case 'agent.a2a_read':
+        return { messages: [] };
+
+      case 'agent.mcp_list':
+        return { servers: [] };
+
+      case 'agent.list_triggers':
+        return { rules: [], events: [] };
+
+      case 'agent.recall':
+        return { hits: [] };
+
+      case 'agent.semantic_view_create':
+        return {
+          ok: false,
+          view_name: String(params.name ?? ''),
+          path: '',
+          linked_count: 0,
+          summary: 'Sistem servisi (aios-bridge) bağlı değil.',
+        } satisfies SemanticViewResult;
 
       default:
         return { ok: false };
