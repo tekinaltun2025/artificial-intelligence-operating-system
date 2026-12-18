@@ -157,6 +157,12 @@ export type ShellUxState =
   | 'embedded_split'
   | 'approval';
 
+export interface VoiceModelsFetchResult {
+  ok: boolean;
+  voice_models_ready: boolean;
+  summary: string;
+}
+
 export type IpcRequestMethod =
   | 'voice.ptt_start'
   | 'voice.ptt_stop'
@@ -172,6 +178,7 @@ export type IpcRequestMethod =
   | 'agent.get_telemetry'
   | 'agent.get_catalog'
   | 'agent.install_catalog'
+  | 'agent.fetch_voice_models'
   | 'memory.index'
   | 'memory.search'
   | 'surface.command';
@@ -214,7 +221,8 @@ export type SurfaceCommand =
   | { action: 'set_mode'; mode: SurfaceMode }
   | { action: 'launch_embedded'; app_id: string; target?: string; layout: EmbeddedLayout }
   | { action: 'focus_embedded'; app_id: string }
-  | { action: 'close_embedded'; app_id: string };
+  | { action: 'close_embedded'; app_id: string }
+  | { action: 'lock_screen' };
 
 export interface VoiceStateNotificationParams {
   state: VoiceState;

@@ -13,7 +13,6 @@ import {
   IconSliders,
   IconTerminal,
 } from './components/Icons';
-import { LockScreen } from './components/LockScreen';
 import { OnboardingModal } from './components/OnboardingModal';
 import { QuickControlPopover } from './components/QuickControlPopover';
 import { SettingsAuditView } from './components/SettingsAuditView';
@@ -23,7 +22,6 @@ import { AiosIpcClient, type ConnectionMode } from './ipc/client';
 import type {
   AgentConfig,
   AgentResponse,
-  ApprovalToken,
   Card,
   CardAction,
   MemorySearchHit,
@@ -34,20 +32,9 @@ import type {
 } from './types/protocol';
 
 interface PendingApproval {
+  utterance: string;
   action: CardAction;
   card: Card;
-}
-
-function buildApprovalToken(action: CardAction): ApprovalToken {
-  const randomHex = Math.random().toString(16).slice(2, 10);
-  return {
-    token_id: `tok-${Date.now()}-${randomHex}`,
-    action: action.tool ?? action.id,
-    target: action.target ?? '*',
-    tier: 2,
-    issued_at: new Date().toISOString(),
-    signature: `ecdsa-p256:tpm2-${randomHex}`,
-  };
 }
 
 function formatClock(now: Date): string {
@@ -90,7 +77,7 @@ export const App: React.FC = () => {
 
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [approvalChecked, setApprovalChecked] = useState(true);
-  const [locked, setLocked] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [quickControlOpen, setQuickControlOpen] = useState(false);
   const [packagePickerOpen, setPackagePickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -100,6 +87,7 @@ export const App: React.FC = () => {
   const [dateText, setDateText] = useState(() => formatDate(new Date()));
 
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
+  const lastUtteranceRef = useRef<string>('');
 
   const closeAllOverlays = useCallback(() => {
     setPaletteOpen(false);
@@ -135,6 +123,21 @@ export const App: React.FC = () => {
         setTelemetry(null);
       });
   }, [ipc]);
+
+  // Real native OS lock screen via swaylock (Linux PAM)
+  const handleLockScreen = useCallback(async () => {
+    closeAllOverlays();
+    try {
+      const res = await ipc.sendSurfaceCommand({ action: 'lock_screen' });
+      if (!res.ok) {
+        setStatusNotice('Ekran kilitlenemedi (aios-bridge / swaylock erişilemedi).');
+      }
+    } catch (err) {
+      setStatusNotice(
+        `Ekran kilitlenemedi: ${err instanceof Error ? err.message : 'swaylock hatası'}`,
+      );
+    }
+  }, [closeAllOverlays, ipc]);
 
   // Live clock & date (real system clock)
   useEffect(() => {
@@ -245,12 +248,16 @@ export const App: React.FC = () => {
   );
 
   const applyAgentResponse = useCallback(
-    (resp: AgentResponse) => {
+    (resp: AgentResponse, sourceUtterance: string) => {
       setCards(resp.cards);
       setSpokenText(resp.spoken_text);
       const approvalCard = resp.cards.find((c) => c.type === 'approval');
       if (approvalCard && approvalCard.actions && approvalCard.actions.length > 0) {
-        openTier2Approval({ action: approvalCard.actions[0], card: approvalCard });
+        openTier2Approval({
+          utterance: sourceUtterance,
+          action: approvalCard.actions[0],
+          card: approvalCard,
+        });
         return;
       }
       if (resp.embedded_surface?.app_id) {
@@ -293,6 +300,11 @@ export const App: React.FC = () => {
         await launchNativeApp('foot', 'Terminal (foot)');
         return;
       }
+      if (lower === '/lock' || lower === '/kilitle') {
+        setPaletteQuery('');
+        await handleLockScreen();
+        return;
+      }
       if (lower.startsWith('/search ') || lower.startsWith('/ara ')) {
         const searchTerm = trimmed.replace(/^\/(search|ara)\s+/i, '').trim();
         if (!searchTerm) return;
@@ -313,6 +325,7 @@ export const App: React.FC = () => {
         return;
       }
 
+      lastUtteranceRef.current = trimmed;
       setPaletteOpen(false);
       setPaletteQuery('');
       setUxState('streaming');
@@ -320,7 +333,7 @@ export const App: React.FC = () => {
       setPartialTranscript(trimmed);
       try {
         const resp = await ipc.submitTurn({ utterance: trimmed, silent_mode: silentMode });
-        applyAgentResponse(resp);
+        applyAgentResponse(resp, trimmed);
       } catch (err) {
         setStatusNotice(
           `Komut yürütülemedi: ${err instanceof Error ? err.message : 'servis hatası'}`,
@@ -329,7 +342,7 @@ export const App: React.FC = () => {
         setVoiceState('idle');
       }
     },
-    [applyAgentResponse, closeAllOverlays, ipc, launchNativeApp],
+    [applyAgentResponse, closeAllOverlays, handleLockScreen, ipc, launchNativeApp],
   );
 
   const handlePttStart = useCallback(() => {
@@ -360,11 +373,9 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
         e.preventDefault();
-        closeAllOverlays();
-        setLocked(true);
+        void handleLockScreen();
         return;
       }
-      if (locked) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSettingsOpen(false);
@@ -394,7 +405,7 @@ export const App: React.FC = () => {
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (!locked && e.code === 'AltRight') {
+      if (e.code === 'AltRight') {
         e.preventDefault();
         handlePttStop();
       }
@@ -408,9 +419,9 @@ export const App: React.FC = () => {
   }, [
     closeAllOverlays,
     handleBargeIn,
+    handleLockScreen,
     handlePttStart,
     handlePttStop,
-    locked,
     packagePickerOpen,
     paletteOpen,
     pendingApproval,
@@ -423,7 +434,11 @@ export const App: React.FC = () => {
   const handleCardAction = useCallback(
     (action: CardAction, card: Card) => {
       if (action.tier === 2) {
-        openTier2Approval({ action, card });
+        openTier2Approval({
+          utterance: lastUtteranceRef.current || `${action.label} ${action.target ?? ''}`.trim(),
+          action,
+          card,
+        });
         return;
       }
       if (action.tool === 'surface.command' && action.target) {
@@ -435,25 +450,37 @@ export const App: React.FC = () => {
     [executeTurn, launchNativeApp, openTier2Approval],
   );
 
+  // Real 2-step backend HMAC-SHA256 Tier 2 approval:
+  // 1) Request real PolicyEngine-signed ApprovalToken via `agent.approve`
+  // 2) Re-submit original utterance with `approval_token` via `agent.turn`
   const handleConfirmTier2 = useCallback(async () => {
-    if (!pendingApproval || !approvalChecked) return;
-    const { action } = pendingApproval;
-    const token = buildApprovalToken(action);
-    setPendingApproval(null);
-    setUxState('ambient');
+    if (!pendingApproval || !approvalChecked || approving) return;
+    const { utterance, action } = pendingApproval;
+    setApproving(true);
     try {
-      const resp = await ipc.approveAction(action, token);
-      applyAgentResponse(resp);
+      const signedToken = await ipc.requestApprovalToken(action);
+      setPendingApproval(null);
+      setUxState('streaming');
+      const resp = await ipc.submitTurn({
+        utterance: utterance || `${action.label} ${action.target ?? ''}`.trim(),
+        silent_mode: false,
+        approval_token: signedToken,
+      });
+      applyAgentResponse(resp, utterance);
     } catch (err) {
+      setPendingApproval(null);
+      setUxState('ambient');
       setStatusNotice(
-        `Tier 2 onay yürütülemedi: ${err instanceof Error ? err.message : 'servis hatası'}`,
+        `Tier 2 onay reddedildi: ${err instanceof Error ? err.message : 'politika hatası'}`,
       );
+    } finally {
+      setApproving(false);
     }
-  }, [applyAgentResponse, approvalChecked, ipc, pendingApproval]);
+  }, [applyAgentResponse, approvalChecked, approving, ipc, pendingApproval]);
 
   const handleConfigSaved = useCallback((cfg: AgentConfig) => {
     setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
-    setStatusNotice('Sistem ayarları kaydedildi.');
+    setStatusNotice('Sistem ayarları kaydedildi ve canlı uygulandı.');
   }, []);
 
   const handleToggleWifi = useCallback(() => {
@@ -499,8 +526,8 @@ export const App: React.FC = () => {
     uxState === 'listening' ||
     uxState === 'streaming';
 
-  const hideTopBar = packagePickerOpen || locked;
-  const hideBottomVoice = packagePickerOpen || uxState === 'approval' || locked;
+  const hideTopBar = packagePickerOpen;
+  const hideBottomVoice = packagePickerOpen || uxState === 'approval';
 
   return (
     <main
@@ -529,10 +556,7 @@ export const App: React.FC = () => {
             setPaletteOpen(false);
             setSettingsOpen((p) => !p);
           }}
-          onLock={() => {
-            closeAllOverlays();
-            setLocked(true);
-          }}
+          onLock={() => void handleLockScreen()}
         />
       )}
 
@@ -549,12 +573,18 @@ export const App: React.FC = () => {
         <SettingsAuditView
           ipc={ipc}
           connectionMode={connectionMode}
+          telemetry={telemetry}
           auditEvents={auditEvents}
           powerSave={manualPowerSave}
           liquidGlassEnabled={liquidGlassEnabled}
           onTogglePowerSave={setManualPowerSave}
           onToggleLiquidGlass={setLiquidGlassEnabled}
           onConfigSaved={handleConfigSaved}
+          onRefreshTelemetry={syncTelemetry}
+          onOpenPackages={() => {
+            setSettingsOpen(false);
+            setPackagePickerOpen(true);
+          }}
           onStatusNotice={setStatusNotice}
           onClose={() => setSettingsOpen(false)}
         />
@@ -633,7 +663,13 @@ export const App: React.FC = () => {
               </div>
               <div className="agent-cards-list">
                 {cards.map((card) => (
-                  <CardRenderer key={card.id} card={card} onAction={handleCardAction} />
+                  <CardRenderer
+                    key={card.id}
+                    card={card}
+                    onAction={handleCardAction}
+                    onCommitBrightness={handleCommitBrightness}
+                    onCommitVolume={handleCommitVolume}
+                  />
                 ))}
               </div>
             </div>
@@ -778,14 +814,11 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="palette-row"
-                onClick={() => {
-                  closeAllOverlays();
-                  setLocked(true);
-                }}
+                onClick={() => void handleLockScreen()}
               >
                 <div className="palette-row-left">
                   <IconLock size={16} />
-                  <span className="palette-row-title">Ekranı Kilitle</span>
+                  <span className="palette-row-title">Ekranı Kilitle (swaylock)</span>
                 </div>
                 <span className="kbd-chip">Ctrl+L</span>
               </button>
@@ -810,7 +843,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Real Tier 2 Security Approval Modal (only triggered by actual os-agentd approval card) */}
+      {/* Real Tier 2 Security Approval Modal (backend HMAC-SHA256 signed via agent.approve) */}
       {uxState === 'approval' && pendingApproval && (
         <div
           className="modal-center-layer"
@@ -864,12 +897,12 @@ export const App: React.FC = () => {
               <span className={`custom-check ${approvalChecked ? 'is-checked' : ''}`}>
                 {approvalChecked && <IconCheck size={13} />}
               </span>
-              <span>Bu işlemi denetim günlüğüne imzalı olarak kaydet</span>
+              <span>Bu işlemi PolicyEngine HMAC-SHA256 imzasıyla onayla ve denetim günlüğüne yaz</span>
             </label>
 
             <div className="tpm-pill">
               <IconCpu size={14} />
-              <span>Tier 2 İmzalı Onay · ECDSA P-256</span>
+              <span>os-agentd PolicyEngine · HMAC-SHA256</span>
               <span className="live-dot emerald" />
             </div>
 
@@ -877,6 +910,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="btn-white-pill"
+                disabled={approving}
                 onClick={() => {
                   setPendingApproval(null);
                   setUxState('ambient');
@@ -887,11 +921,11 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="btn-amber-cta"
-                disabled={!approvalChecked}
+                disabled={!approvalChecked || approving}
                 onClick={() => void handleConfirmTier2()}
               >
                 <IconShieldCheck size={16} />
-                <span>İmzala ve Yürüt</span>
+                <span>{approving ? 'İmzalanıyor...' : 'İmzala ve Yürüt'}</span>
               </button>
             </div>
           </section>
@@ -925,17 +959,6 @@ export const App: React.FC = () => {
         isPowerSave={isPowerSave}
         onClose={() => setPackagePickerOpen(false)}
         onConfigSaved={handleConfigSaved}
-      />
-
-      {/* Lock Screen */}
-      <LockScreen
-        locked={locked}
-        clockText={clockText}
-        dateText={dateText}
-        batteryPercent={batteryPercent}
-        wifiEnabled={wifiEnabled}
-        connectionMode={connectionMode}
-        onUnlock={() => setLocked(false)}
       />
 
       {/* Bottom Floating VoicePill */}

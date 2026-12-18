@@ -441,7 +441,7 @@ pub struct AgentDaemon {
     policy: Arc<PolicyEngine>,
     tools: Arc<dyn OsToolBridge>,
     memory_socket: Option<PathBuf>,
-    llm_router: Option<Arc<llm::HybridLlmRouter>>,
+    llm_router: RwLock<Option<Arc<llm::HybridLlmRouter>>>,
     surface_controller: Option<surface::NiriSurfaceController>,
     config: RwLock<RuntimeConfig>,
     config_path: PathBuf,
@@ -460,7 +460,7 @@ impl AgentDaemon {
             policy,
             tools,
             memory_socket,
-            llm_router: None,
+            llm_router: RwLock::new(None),
             surface_controller: None,
             config: RwLock::new(config),
             config_path,
@@ -484,7 +484,7 @@ impl AgentDaemon {
     }
 
     /// Attach a [`llm::HybridLlmRouter`] for general/unmatched open-ended turns.
-    pub fn with_llm_router(mut self, router: Arc<llm::HybridLlmRouter>) -> Self {
+    pub fn with_llm_router(self, router: Arc<llm::HybridLlmRouter>) -> Self {
         let cfg_air_gapped = self.get_config().air_gapped_mode;
         if self.config_path.exists() || cfg_air_gapped {
             router.set_air_gapped(cfg_air_gapped);
@@ -492,7 +492,7 @@ impl AgentDaemon {
             let mut cfg = self.config.write().expect("config RwLock poisoned");
             cfg.air_gapped_mode = true;
         }
-        self.llm_router = Some(router);
+        *self.llm_router.write().expect("llm_router RwLock poisoned") = Some(router);
         self
     }
 
@@ -510,12 +510,39 @@ impl AgentDaemon {
         self.config.read().expect("config RwLock poisoned").clone()
     }
 
-    /// Updates and persists [`RuntimeConfig`], cleanly syncing `air_gapped_mode` to the LLM router.
+    /// Updates and persists [`RuntimeConfig`], cleanly syncing `air_gapped_mode` and hot-reloading
+    /// the [`llm::HybridLlmRouter`] when local or cloud LLM endpoints change.
     pub fn set_config(&self, next: RuntimeConfig) -> Result<RuntimeConfig, String> {
+        let prev = self.get_config();
         next.save_to_path(&self.config_path)?;
-        if let Some(ref router) = self.llm_router {
-            router.set_air_gapped(next.air_gapped_mode);
+        let endpoints_changed =
+            prev.local_llm_url != next.local_llm_url || prev.cloud_llm_url != next.cloud_llm_url;
+
+        {
+            let mut router_guard = self.llm_router.write().expect("llm_router RwLock poisoned");
+            if let Some(ref existing) = *router_guard {
+                existing.set_air_gapped(next.air_gapped_mode);
+            }
+            if endpoints_changed || router_guard.is_none() {
+                let mut router_cfg = llm::HybridRouterConfig::from_env();
+                router_cfg.air_gapped_mode = next.air_gapped_mode;
+                router_cfg.local_endpoint = if next.local_llm_url.trim().is_empty() {
+                    None
+                } else {
+                    Some(next.local_llm_url.trim().to_string())
+                };
+                router_cfg.cloud_endpoint = next
+                    .cloud_llm_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string);
+                if let Some(rebuilt) = llm::HybridLlmRouter::from_config(&router_cfg) {
+                    *router_guard = Some(Arc::new(rebuilt));
+                }
+            }
         }
+
         let mut guard = self.config.write().expect("config RwLock poisoned");
         *guard = next.clone();
         Ok(next)
@@ -596,7 +623,12 @@ impl AgentDaemon {
         let wifi_enabled = self.tools.is_wifi_enabled().await;
         let bluetooth_connected = self.tools.is_bluetooth_connected().await;
         let power_profile = detect_power_profile(battery_percent, &battery_state);
-        let llm_ready = self.llm_router.as_ref().is_some_and(|r| r.is_ready());
+        let llm_ready = self
+            .llm_router
+            .read()
+            .expect("llm_router RwLock poisoned")
+            .as_ref()
+            .is_some_and(|r| r.is_ready());
         let voice_models_ready = check_voice_models_ready();
         let mcp_tools = self.mcp.list_tools().to_vec();
 
@@ -658,7 +690,12 @@ impl AgentDaemon {
             return self.handle_battery_turn(turn_id, &req).await;
         }
 
-        if let Some(ref router) = self.llm_router {
+        let active_router = self
+            .llm_router
+            .read()
+            .expect("llm_router RwLock poisoned")
+            .clone();
+        if let Some(ref router) = active_router {
             let low_battery = if router.low_battery_local_only() {
                 matches!(self.tools.get_battery().await, Ok((pct, _)) if pct < 20)
             } else {
@@ -1801,7 +1838,56 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
                 }
             }
         }
+        "agent.fetch_voice_models" => {
+            match tokio::task::spawn_blocking(fetch_voice_models_blocking).await {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(
+                    req.id,
+                    -32603,
+                    format!("Voice model download task failed: {e}"),
+                    None,
+                ),
+            }
+        }
         other => JsonRpcResponse::err(req.id, -32601, format!("Method not found: {other}"), None),
+    }
+}
+
+fn fetch_voice_models_blocking() -> Result<serde_json::Value, (i32, String)> {
+    let script = PathBuf::from("/opt/aios/bin/fetch-models.sh");
+    if !script.is_file() {
+        return Err((
+            -32000,
+            format!("Ses modeli indirici betiği bulunamadı: {}", script.display()),
+        ));
+    }
+    let output = std::process::Command::new(&script)
+        .output()
+        .map_err(|e| (-32603, format!("fetch-models.sh başlatılamadı: {e}")))?;
+    let ready = check_voice_models_ready();
+    if output.status.success() {
+        Ok(serde_json::json!({
+            "ok": true,
+            "voice_models_ready": ready,
+            "summary": if ready {
+                "Whisper ve Piper Türkçe/İngilizce ses modelleri başarıyla indirildi."
+            } else {
+                "İndirme betiği tamamlandı."
+            }
+        }))
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("fetch-models.sh hata koduyla çıktı ({})", output.status)
+        } else {
+            stderr.lines().last().unwrap_or(&stderr).to_string()
+        };
+        Ok(serde_json::json!({
+            "ok": false,
+            "voice_models_ready": ready,
+            "summary": format!("Ses modelleri indirilemedi: {detail}")
+        }))
     }
 }
 

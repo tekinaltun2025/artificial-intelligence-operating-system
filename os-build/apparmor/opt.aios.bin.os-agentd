@@ -23,6 +23,9 @@ profile opt.aios.bin.os-agentd /opt/aios/bin/os-agentd flags=(attach_disconnecte
   /etc/aios/** r,
   /opt/aios/bin/surface-ctl.sh PUx,
   /opt/aios/bin/aether-pkg-installer.sh PUx,
+  /opt/aios/bin/fetch-models.sh PUx,
+  /var/lib/aios/models/ r,
+  /var/lib/aios/models/** r,
 
   # System hardware control utilities (Tier 0 / Tier 1)
   /usr/bin/brightnessctl rix,

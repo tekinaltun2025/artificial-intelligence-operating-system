@@ -367,6 +367,7 @@ impl SurfaceSceneGraph {
                     }
                 }
             }
+            SurfaceCommand::LockScreen => {}
         }
 
         self.recompute_layout();

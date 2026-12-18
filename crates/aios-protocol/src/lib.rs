@@ -288,6 +288,7 @@ pub enum SurfaceCommand {
     CloseEmbedded {
         app_id: String,
     },
+    LockScreen,
 }
 
 /// Document indexed by `memoryd`.

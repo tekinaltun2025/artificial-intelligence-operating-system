@@ -282,7 +282,7 @@ handle_curl_script() {
   local tmp_script="/tmp/aios-pkg-${pkg_id}.sh"
   ensure_safe_url "${source}" "script URL" || return 1
   run_step curl -fsSL --proto =https --tlsv1.2 -o "${tmp_script}" "${source}" || return $?
-  run_step sh "${tmp_script}" || return $?
+  run_step bash "${tmp_script}" || return $?
   run_step rm -f "${tmp_script}"
 }
 
@@ -300,7 +300,7 @@ handle_deb_url() {
 handle_docker_image() {
   local source="$1"
   ensure_safe_token "${source}" "docker image" || return 1
-  run_step docker pull "${source}"
+  run_step "${SUDO_PREFIX[@]+"${SUDO_PREFIX[@]}"}" docker pull "${source}"
 }
 
 handle_appimage() {

@@ -45,7 +45,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut daemon = AgentDaemon::new(policy, tools, memory_socket)
         .with_surface_controller(NiriSurfaceController::from_env());
 
-    let llm_config = HybridRouterConfig::from_env();
+    let mut llm_config = HybridRouterConfig::from_env();
+    let runtime_cfg = daemon.get_config();
+    if llm_config.local_endpoint.is_none() && !runtime_cfg.local_llm_url.trim().is_empty() {
+        llm_config.local_endpoint = Some(runtime_cfg.local_llm_url.trim().to_string());
+    }
+    if llm_config.cloud_endpoint.is_none() {
+        llm_config.cloud_endpoint = runtime_cfg
+            .cloud_llm_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+    }
+    if runtime_cfg.air_gapped_mode {
+        llm_config.air_gapped_mode = true;
+    }
     if let Some(router) = HybridLlmRouter::from_config(&llm_config) {
         info!(
             air_gapped = llm_config.air_gapped_mode,

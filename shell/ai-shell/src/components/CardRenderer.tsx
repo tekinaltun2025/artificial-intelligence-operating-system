@@ -5,6 +5,8 @@ interface CardRendererProps {
   card: Card;
   compact?: boolean;
   onAction: (action: CardAction, card: Card) => void;
+  onCommitBrightness?: (v: number) => void;
+  onCommitVolume?: (v: number) => void;
 }
 
 const CARD_TYPE_META: Record<CardType, { label: string; accent: string }> = {
@@ -28,7 +30,13 @@ function formatDuration(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export const CardRenderer: React.FC<CardRendererProps> = ({ card, compact = false, onAction }) => {
+export const CardRenderer: React.FC<CardRendererProps> = ({
+  card,
+  compact = false,
+  onAction,
+  onCommitBrightness,
+  onCommitVolume,
+}) => {
   const meta = CARD_TYPE_META[card.type];
   const [brightness, setBrightness] = useState(60);
   const [volume, setVolume] = useState(45);
@@ -82,6 +90,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({ card, compact = fals
               max={100}
               value={brightness}
               onChange={(e) => setBrightness(Number(e.target.value))}
+              onPointerUp={(e) => onCommitBrightness?.(Number((e.target as HTMLInputElement).value))}
+              onKeyUp={(e) => onCommitBrightness?.(Number((e.target as HTMLInputElement).value))}
             />
             <span className="slider-value">%{brightness}</span>
           </label>
@@ -93,6 +103,8 @@ export const CardRenderer: React.FC<CardRendererProps> = ({ card, compact = fals
               max={100}
               value={volume}
               onChange={(e) => setVolume(Number(e.target.value))}
+              onPointerUp={(e) => onCommitVolume?.(Number((e.target as HTMLInputElement).value))}
+              onKeyUp={(e) => onCommitVolume?.(Number((e.target as HTMLInputElement).value))}
             />
             <span className="slider-value">%{volume}</span>
           </label>

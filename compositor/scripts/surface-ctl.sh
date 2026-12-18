@@ -164,10 +164,24 @@ close_app() {
 
 lock_session() {
   if command -v swaylock >/dev/null 2>&1; then
-    exec swaylock -f --color 0a0e17
+    exec swaylock -f \
+      --color edf3ff \
+      --inside-color ffffffe6 \
+      --ring-color 2563eb \
+      --text-color 0f172a \
+      --key-hl-color 059669 \
+      --bs-hl-color dc2626 \
+      --line-color 00000000 \
+      --separator-color 00000000 \
+      --ring-ver-color 059669 \
+      --inside-ver-color ecfdf5e6 \
+      --ring-wrong-color dc2626 \
+      --inside-wrong-color fef2f2e6 \
+      --indicator-radius 88 \
+      --indicator-thickness 7
   fi
-  echo "info: swaylock is not installed; skipping screen lock" >&2
-  return 0
+  echo "error: swaylock is not installed" >&2
+  return 1
 }
 
 cmd="${1:-}"

@@ -18,6 +18,7 @@ import type {
   SurfaceCommand,
   SystemTelemetry,
   VoiceModelStatus,
+  VoiceModelsFetchResult,
   VoiceStateNotificationParams,
 } from '../types/protocol';
 
@@ -25,13 +26,6 @@ export type ConnectionMode = 'connecting' | 'live' | 'demo';
 
 export type NotificationHandler = (notification: JsonRpcNotification) => void;
 export type ConnectionListener = (mode: ConnectionMode, endpoint: string) => void;
-
-export interface DemoScenarioMeta {
-  id: string;
-  label: string;
-  prompt: string;
-  badge: string;
-}
 
 export const DEFAULT_MCP_TOOLS: McpToolDef[] = [
   {
@@ -115,19 +109,19 @@ export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
   {
     id: 'herdr',
     name: 'Herdr',
-    category: 'AI Kodlama Ajanları',
-    description: 'Çoklu ajan ve paralel görev gözetim orkestratörü.',
-    method: 'cargo',
-    source: 'herdr-cli',
+    category: 'ai-agents',
+    description: 'Çoklu AI kodlama ajanı terminal çalışma zamanı ve çoklayıcı.',
+    method: 'curl_script',
+    source: 'https://herdr.dev/install.sh',
     default_selected: false,
   },
   {
     id: 'claude-core-free',
-    name: 'Claude Core Free',
-    category: 'AI Kodlama Ajanları',
-    description: 'Açık uçlu uyumlu uç nokta köprüsü ve ücretsiz çekirdek CLI.',
-    method: 'script',
-    source: 'claude-core-free',
+    name: 'Claude Code Router',
+    category: 'ai-agents',
+    description: 'Claude Code için çoklu/ücretsiz LLM uç nokta yönlendirici CLI.',
+    method: 'npm_global',
+    source: '@musistudio/claude-code-router',
     default_selected: false,
   },
 
@@ -170,20 +164,20 @@ export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
   },
   {
     id: 'bionci',
-    name: 'Bionci',
-    category: 'Yerel LLM & Fine-Tuning',
-    description: 'Yerel model değerlendirme, veri kümesi hazırlama ve ayar aracı.',
-    method: 'pip',
-    source: 'bionci',
+    name: 'BionicGPT',
+    category: 'local-llm',
+    description: 'Açık kaynak kendi kendine barındırılan yerel AI sohbet ve RAG platformu.',
+    method: 'custom_url',
+    source: 'https://github.com/bionic-gpt/bionic-gpt',
     default_selected: false,
   },
   {
     id: 'tekno-router',
-    name: 'Tekno Router',
-    category: 'Yerel LLM & Fine-Tuning',
-    description: 'Yerel ve bulut LLM uç noktaları arasında akıllı istek yönlendirici.',
-    method: 'npm',
-    source: 'tekno-router',
+    name: 'LiteLLM Router',
+    category: 'local-llm',
+    description: 'Yerel ve bulut 100+ LLM sağlayıcı arasında OpenAI uyumlu akıllı yönlendirici.',
+    method: 'pip_venv',
+    source: 'litellm',
     default_selected: false,
   },
 
@@ -217,20 +211,20 @@ export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
   },
   {
     id: 'hex',
-    name: 'Hex',
-    category: 'Geliştirme & Otomasyon',
-    description: 'Hızlı ikili dosya inceleme, hex düzenleyici ve geliştirici aracı.',
-    method: 'cargo',
-    source: 'hex',
+    name: 'GHex',
+    category: 'dev-tools',
+    description: 'GNOME ikili dosya ve hex düzenleyici (resmi APT paketi).',
+    method: 'apt',
+    source: 'ghex',
     default_selected: false,
   },
   {
     id: 'kickside',
-    name: 'Kickside',
-    category: 'Geliştirme & Otomasyon',
-    description: 'Proje iskeleti ve otomasyon iş akışı yardımcı CLI paketi.',
-    method: 'npm',
-    source: 'kickside',
+    name: 'KickSide (Wippy)',
+    category: 'dev-tools',
+    description: 'KickSide kendi kendine barındırılan AI çalışma zamanı ve Wippy CLI.',
+    method: 'curl_script',
+    source: 'https://hub.wippy.ai/install.sh',
     default_selected: false,
   },
 
@@ -261,33 +255,6 @@ export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
     method: 'apt',
     source: 'tailscale',
     default_selected: true,
-  },
-];
-
-export const DEMO_SCENARIOS: DemoScenarioMeta[] = [
-  {
-    id: 'bt-contract-pdf',
-    label: 'Bluetooth + Sözleşme PDF',
-    prompt: "Bluetooth kulaklığı bağla ve geçen haftaki sözleşme PDF'ini özetle",
-    badge: 'Split %70 + Kartlar',
-  },
-  {
-    id: 'brightness-60',
-    label: 'Parlaklık %60',
-    prompt: 'Ekran parlaklığını %60 yap ve sessiz profili aç',
-    badge: 'Tier 0 Kontrol',
-  },
-  {
-    id: 'tier2-delete',
-    label: 'Tier 2 Dosya Silme Onayı',
-    prompt: 'Eski yedek klasörünü (/home/user/Archive/2024-backups) kalıcı olarak sil',
-    badge: 'Tier 2 Onay',
-  },
-  {
-    id: 'focus-timer',
-    label: 'Odak Zamanlayıcı & Medya',
-    prompt: '25 dakikalık odak zamanlayıcısı başlat ve ambient sesi kıs',
-    badge: 'Timer + Medya',
   },
 ];
 
@@ -443,7 +410,10 @@ export class AiosIpcClient {
         method,
         params,
       };
-      const timeoutMs = method === 'agent.install_catalog' ? 600_000 : 15_000;
+      const timeoutMs =
+        method === 'agent.install_catalog' || method === 'agent.fetch_voice_models'
+          ? 600_000
+          : 15_000;
       return new Promise<R>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           this.pending.delete(id);
@@ -466,11 +436,16 @@ export class AiosIpcClient {
     return this.call<AgentResponse>('agent.turn', { ...req });
   }
 
-  async approveAction(action: CardAction, token: ApprovalToken): Promise<AgentResponse> {
-    return this.call<AgentResponse>('agent.approve', {
-      action,
-      approval_token: token,
+  async requestApprovalToken(action: CardAction): Promise<ApprovalToken> {
+    return this.call<ApprovalToken>('agent.approve', {
+      action: action.tool ?? action.id,
+      target: action.target ?? '*',
+      tier: action.tier,
     });
+  }
+
+  async fetchVoiceModels(): Promise<VoiceModelsFetchResult> {
+    return this.call<VoiceModelsFetchResult>('agent.fetch_voice_models', {});
   }
 
   async sendSurfaceCommand(command: SurfaceCommand): Promise<{ ok: boolean }> {
@@ -694,24 +669,15 @@ export class AiosIpcClient {
       case 'surface.command':
         return { ok: false, error: 'aios-bridge bağlı değil' };
 
-      case 'agent.approve': {
+      case 'agent.approve':
+        throw new Error('Sistem servisi (aios-bridge / os-agentd) bağlı olmadığı için Tier 2 imza alınamadı.');
+
+      case 'agent.fetch_voice_models':
         return {
-          turn_id: makeId(),
-          surface_mode: 'ambient',
-          spoken_text: 'Sistem servisi (aios-bridge) bağlı olmadığı için onay yürütülemedi.',
-          embedded_surface: null,
-          cards: [
-            {
-              id: `offline-approve-${Date.now()}`,
-              type: 'summary',
-              title: 'Servis Bağlantısı Gerekli',
-              subtitle: 'aios-bridge çevrimdışı',
-              status: 'offline',
-              body: 'Tier 2 onaylı işlemler yalnızca canlı os-agentd servisi bağlıyken yürütülür.',
-            },
-          ],
-        } satisfies AgentResponse;
-      }
+          ok: false,
+          voice_models_ready: false,
+          summary: 'Sistem servisi (aios-bridge / os-agentd) bağlı değil; modeller indirilemedi.',
+        } satisfies VoiceModelsFetchResult;
 
       case 'agent.turn':
         return this.buildDemoTurnResponse(

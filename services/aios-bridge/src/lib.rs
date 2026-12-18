@@ -438,6 +438,9 @@ async fn invoke_surface_ctl(script: &Path, cmd: &SurfaceCommand) -> Result<Strin
         SurfaceCommand::CloseEmbedded { app_id } => {
             command.arg("close").arg(app_id);
         }
+        SurfaceCommand::LockScreen => {
+            command.arg("lock");
+        }
     }
 
     let output = command

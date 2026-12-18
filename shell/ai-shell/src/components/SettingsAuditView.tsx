@@ -1,17 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
-import type { AgentConfig, PolicyAuditEventParams } from '../types/protocol';
-import { IconCheck, IconLock, IconSearch } from './Icons';
+import type { AgentConfig, PolicyAuditEventParams, SystemTelemetry } from '../types/protocol';
+import { IconCheck, IconDownload, IconLock, IconSearch } from './Icons';
 
 interface SettingsAuditViewProps {
   ipc: AiosIpcClient;
   connectionMode: ConnectionMode;
+  telemetry: SystemTelemetry | null;
   auditEvents: PolicyAuditEventParams[];
   powerSave: boolean;
   liquidGlassEnabled: boolean;
   onTogglePowerSave: (v: boolean) => void;
   onToggleLiquidGlass: (v: boolean) => void;
   onConfigSaved: (cfg: AgentConfig) => void;
+  onRefreshTelemetry: () => void;
+  onOpenPackages: () => void;
   onStatusNotice: (msg: string) => void;
   onClose: () => void;
 }
@@ -29,12 +32,15 @@ function formatAuditTime(ts: string): string {
 export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   ipc,
   connectionMode,
+  telemetry,
   auditEvents,
   powerSave,
   liquidGlassEnabled,
   onTogglePowerSave,
   onToggleLiquidGlass,
   onConfigSaved,
+  onRefreshTelemetry,
+  onOpenPackages,
   onStatusNotice,
   onClose,
 }) => {
@@ -43,6 +49,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   const [localLlmUrl, setLocalLlmUrl] = useState('http://127.0.0.1:8080/v1/chat/completions');
   const [cloudLlmUrl, setCloudLlmUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'tier2' | 'denied'>('all');
@@ -75,12 +82,30 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
         cloud_llm_url: cloudLlmUrl.trim() || null,
       });
       onConfigSaved(saved);
+      onRefreshTelemetry();
     } catch (err) {
       onStatusNotice(
         err instanceof Error ? `Ayarlar kaydedilemedi: ${err.message}` : 'Ayarlar kaydedilemedi.',
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleFetchVoiceModels = async () => {
+    if (fetchingModels) return;
+    setFetchingModels(true);
+    onStatusNotice('Whisper + Piper Türkçe/İngilizce ses modelleri indiriliyor...');
+    try {
+      const res = await ipc.fetchVoiceModels();
+      onStatusNotice(res.summary);
+      onRefreshTelemetry();
+    } catch (err) {
+      onStatusNotice(
+        err instanceof Error ? `Ses modelleri indirilemedi: ${err.message}` : 'İndirme başarısız.',
+      );
+    } finally {
+      setFetchingModels(false);
     }
   };
 
@@ -102,7 +127,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
     <div className="settings-stage">
       <section className="lg-surface settings-glass-window" aria-label="Ayarlar ve Ajan Denetim Günlüğü">
         {/* Left Column: Real OS & Agent Settings */}
-        <div className="settings-col">
+        <div className="settings-col" style={{ overflowY: 'auto', paddingRight: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <h1 className="settings-h1">Ayarlar</h1>
             <button
@@ -168,9 +193,28 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 className="settings-input mono"
                 value={localLlmUrl}
                 onChange={(e) => setLocalLlmUrl(e.target.value)}
-                placeholder="http://127.0.0.1:8080/v1/chat/completions"
+                placeholder="http://127.0.0.1:11434/v1/chat/completions"
               />
             </label>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="audit-filter-btn"
+                style={{ flex: 1, height: 28, padding: '0 8px', fontSize: 11.5 }}
+                onClick={() => setLocalLlmUrl('http://127.0.0.1:11434/v1/chat/completions')}
+              >
+                Ollama (:11434)
+              </button>
+              <button
+                type="button"
+                className="audit-filter-btn"
+                style={{ flex: 1, height: 28, padding: '0 8px', fontSize: 11.5 }}
+                onClick={() => setLocalLlmUrl('http://127.0.0.1:8080/v1/chat/completions')}
+              >
+                llama-server (:8080)
+              </button>
+            </div>
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>
@@ -189,13 +233,67 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
             <button
               type="submit"
               className="btn-dark-pill"
-              style={{ height: 38, justifyContent: 'center', marginTop: 4 }}
+              style={{ height: 38, justifyContent: 'center', marginTop: 2 }}
               disabled={saving}
             >
               <IconCheck size={14} />
-              <span>{saving ? 'Kaydediliyor...' : 'Yapılandırmayı Kaydet'}</span>
+              <span>{saving ? 'Kaydediliyor...' : 'Kaydet ve Canlı Uygula'}</span>
             </button>
           </form>
+
+          {/* Yerel Ses & LLM Modelleri */}
+          <div className="settings-card">
+            <div className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
+              YEREL SES &amp; LLM MODELLERİ
+            </div>
+
+            <div className="settings-row">
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Whisper STT &amp; Piper TTS</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>
+                  {telemetry?.voice_models_ready
+                    ? 'Modeller kurulu (/var/lib/aios/models)'
+                    : 'Henüz indirilmedi (~550 MB)'}
+                </div>
+              </div>
+              <span className={`tier-tag ${telemetry?.voice_models_ready ? 't0' : 't2'}`}>
+                {telemetry?.voice_models_ready ? 'Hazır' : 'Eksik'}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn-white-pill"
+                style={{
+                  flex: 1,
+                  height: 36,
+                  fontSize: 12.5,
+                  border: '1px solid #cbd5e1',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+                disabled={fetchingModels || connectionMode !== 'live'}
+                onClick={() => void handleFetchVoiceModels()}
+              >
+                <IconDownload size={14} />
+                <span>{fetchingModels ? 'İndiriliyor...' : 'Ses Modellerini İndir'}</span>
+              </button>
+
+              {!telemetry?.llm_ready && (
+                <button
+                  type="button"
+                  className="btn-white-pill"
+                  style={{ height: 36, padding: '0 12px', fontSize: 12.5, border: '1px solid #cbd5e1' }}
+                  onClick={onOpenPackages}
+                >
+                  Ollama Kur
+                </button>
+              )}
+            </div>
+          </div>
 
           {/* Görünüm ve Güç */}
           <div className="settings-card">

@@ -99,6 +99,13 @@ impl NiriSurfaceController {
                     "CloseWindow": { "id": null }
                 }
             }),
+            SurfaceCommand::LockScreen => json!({
+                "Action": {
+                    "Spawn": {
+                        "command": ["/opt/aios/bin/surface-ctl.sh", "lock"]
+                    }
+                }
+            }),
         }
     }
 
