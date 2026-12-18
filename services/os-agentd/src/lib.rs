@@ -2283,6 +2283,26 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
             hits.truncate(limit);
             JsonRpcResponse::ok(req.id, serde_json::json!({ "hits": hits }))
         }
+        "agent.list_installed_apps" => {
+            match tokio::task::spawn_blocking(advanced::list_installed_apps_blocking).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Uygulama listesi hatası: {e}"), None),
+            }
+        }
+        "agent.fs_list" => {
+            let path = req
+                .params
+                .get("path")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            match tokio::task::spawn_blocking(move || advanced::fs_list_blocking(path.as_deref()))
+                .await
+            {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Dosya listeleme hatası: {e}"), None),
+            }
+        }
         other => JsonRpcResponse::err(req.id, -32601, format!("Method not found: {other}"), None),
     }
 }

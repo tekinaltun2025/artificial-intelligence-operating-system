@@ -43,16 +43,31 @@ const PKG_VISUALS: Record<string, PackageVisual> = {
   antigravity: { code: 'AG', bg: '#2563eb' },
   opencode: { code: 'OC', bg: '#047857' },
   codex: { code: 'CX', bg: '#334155' },
-  hermes: { code: 'HE', bg: '#6d28d9' },
+  goose: { code: 'GS', bg: '#0f766e' },
+  'agent-tars': { code: 'AT', bg: '#6d28d9' },
+  'browser-use': { code: 'BU', bg: '#0284c7' },
+  'open-interpreter': { code: 'OI', bg: '#1e293b' },
+  screenpipe: { code: 'SP', bg: '#4f46e5' },
+  hermes: { code: 'HE', bg: '#7c3aed' },
   openclaw: { code: 'CL', bg: '#b91c1c' },
   herdr: { code: 'HR', bg: '#0f766e' },
-  'claude-core-free': { code: 'CF', bg: '#0284c7' },
+  'claude-core-free': { code: 'CR', bg: '#0284c7' },
+  zed: { code: 'ZD', bg: '#1d4ed8' },
+  'zen-browser': { code: 'ZN', bg: '#ea580c' },
+  ghostty: { code: 'GH', bg: '#312e81' },
+  yazi: { code: 'YZ', bg: '#d97706' },
   ollama: { code: 'OL', bg: '#4338ca' },
+  jan: { code: 'JN', bg: '#0891b2' },
+  'anything-llm': { code: 'AL', bg: '#059669' },
   'lm-studio': { code: 'LM', bg: '#1d4ed8' },
   openwebui: { code: 'OW', bg: '#0891b2' },
+  exo: { code: 'EX', bg: '#4f46e5' },
   unsloth: { code: 'US', bg: '#059669' },
+  openwakeword: { code: 'WW', bg: '#be185d' },
+  'kokoro-tts': { code: 'KK', bg: '#9333ea' },
   bionci: { code: 'BI', bg: '#7c3aed' },
-  'tekno-router': { code: 'TR', bg: '#0369a1' },
+  'tekno-router': { code: 'LR', bg: '#0369a1' },
+  n8n: { code: 'N8', bg: '#e11d48' },
   vscode: { code: 'VS', bg: '#007acc' },
   chrome: { code: 'GC', bg: '#1a73e8' },
   magnitude: { code: 'MG', bg: '#9333ea' },
@@ -67,9 +82,14 @@ function normalizeCategory(raw: string): string {
   switch (raw) {
     case 'ai-agents':
     case 'AI Kodlama Ajanları':
+    case 'AI Ajanları & Bilgisayar Kullanımı':
       return 'ai-agents';
+    case 'modern-apps':
+    case 'Modern Wayland Uygulamaları':
+      return 'modern-apps';
     case 'local-llm':
     case 'Yerel LLM & Fine-Tuning':
+    case 'Yerel LLM, Ses & Kümeleme':
       return 'local-llm';
     case 'dev-tools':
     case 'Geliştirme & Otomasyon':
@@ -84,9 +104,10 @@ function normalizeCategory(raw: string): string {
 
 const SIDEBAR_CATS = [
   { id: 'ALL', label: 'Tüm Paketler', icon: IconGrid },
-  { id: 'ai-agents', label: 'AI Kodlama Ajanları', icon: IconTerminal },
-  { id: 'local-llm', label: 'Yerel LLM & Fine-Tuning', icon: IconCpu },
-  { id: 'dev-tools', label: 'Geliştirme & Otomasyon', icon: IconNetwork },
+  { id: 'ai-agents', label: 'AI Ajanları & Otomasyon', icon: IconTerminal },
+  { id: 'modern-apps', label: 'Modern Wayland Uygulamaları', icon: IconPrismLogo },
+  { id: 'local-llm', label: 'Yerel LLM, Ses & Kümeleme', icon: IconCpu },
+  { id: 'dev-tools', label: 'Geliştirme & İş Akışı', icon: IconNetwork },
   { id: 'system-net', label: 'Sistem & Uzak Erişim', icon: IconSliders },
 ];
 

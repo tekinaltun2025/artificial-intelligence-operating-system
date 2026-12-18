@@ -43,14 +43,17 @@ profile opt.aios.bin.os-agentd /opt/aios/bin/os-agentd flags=(attach_disconnecte
   /usr/bin/flatpak rix,
 
   # User config, data persistence, and semantic virtual views
+  owner @{HOME}/ r,
+  owner @{HOME}/** r,
   owner @{HOME}/.config/aios/ rw,
   owner @{HOME}/.config/aios/** rw,
   owner @{HOME}/.local/share/aios/ rw,
   owner @{HOME}/.local/share/aios/** rw,
   owner @{HOME}/Semantic/ rw,
   owner @{HOME}/Semantic/** rw,
-  owner @{HOME}/Downloads/ r,
-  owner @{HOME}/Downloads/** r,
+  /usr/local/bin/ r,
+  /usr/local/bin/* r,
+  /usr/bin/ r,
 
   # Runtime IPC sockets and temp workspaces
   owner /run/user/*/aios/ rw,

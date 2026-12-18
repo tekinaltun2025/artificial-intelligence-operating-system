@@ -332,6 +332,20 @@ handle_custom_url() {
     else
       run_step git clone --depth 1 "${source}" "${repo_dir}"
     fi
+  elif [[ "${source}" == *.zip ]]; then
+    local dl_dir="${HOME}/.local/share/aios/packages/${pkg_id}"
+    local bin_dir="${HOME}/.local/bin"
+    local tmp_zip="/tmp/aios-pkg-${pkg_id}.zip"
+    run_step mkdir -p "${dl_dir}" "${bin_dir}" || return $?
+    run_step curl -fsSL --proto =https --tlsv1.2 -o "${tmp_zip}" "${source}" || return $?
+    run_step unzip -qo "${tmp_zip}" -d "${dl_dir}" || return $?
+    run_step rm -f "${tmp_zip}" || return $?
+    if [[ "${DRY_RUN}" == "false" ]]; then
+      while IFS= read -r -d '' exe; do
+        chmod 0755 "${exe}"
+        ln -sf "${exe}" "${bin_dir}/$(basename "${exe}")"
+      done < <(find "${dl_dir}" -type f -executable -print0)
+    fi
   elif [[ "${source}" == *.deb ]]; then
     handle_deb_url "${pkg_id}" "${source}"
   elif [[ "${source}" == *.AppImage || "${source}" == *.appimage ]]; then

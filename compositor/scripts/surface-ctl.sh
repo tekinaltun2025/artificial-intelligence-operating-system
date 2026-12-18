@@ -110,9 +110,14 @@ launch_app() {
   fi
 
   # Map known app IDs to native binaries when available, falling back to Flatpak.
+  export PATH="${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
   local native_bin=""
   case "$app_id" in
     foot|terminal) native_bin="foot" ;;
+    ghostty) native_bin="ghostty" ;;
+    zed) native_bin="zed" ;;
+    zen-browser|zen) native_bin="zen-browser" ;;
+    yazi) native_bin="foot" ; target="-e yazi" ;;
     org.gnome.Evince|evince) native_bin="evince" ;;
     google-chrome|chrome) native_bin="google-chrome" ;;
     chromium) native_bin="chromium" ;;
@@ -122,6 +127,15 @@ launch_app() {
     gparted) native_bin="gparted" ;;
     ghex|hex) native_bin="ghex" ;;
     lm-studio) native_bin="lm-studio" ;;
+    jan) native_bin="jan" ;;
+    anything-llm) native_bin="anything-llm" ;;
+    sandbox-terminal)
+      if [[ -x /opt/aios/bin/aether-sandbox.sh && -n "$target" ]]; then
+        nohup foot -e /opt/aios/bin/aether-sandbox.sh "$target" -- bash >/dev/null 2>&1 &
+        return 0
+      fi
+      native_bin="foot"
+      ;;
     *)
       if command -v "$app_id" >/dev/null 2>&1; then
         native_bin="$app_id"
@@ -130,8 +144,8 @@ launch_app() {
   esac
 
   if [[ -n "$native_bin" ]] && command -v "$native_bin" >/dev/null 2>&1; then
-    if [[ "$app_id" == "htop" ]]; then
-      nohup foot -e htop >/dev/null 2>&1 &
+    if [[ "$app_id" == "htop" || "$app_id" == "yazi" ]]; then
+      nohup foot -e "$app_id" >/dev/null 2>&1 &
     elif [[ -n "$target" ]]; then
       nohup "$native_bin" "$target" >/dev/null 2>&1 &
     else

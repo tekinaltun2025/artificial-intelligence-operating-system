@@ -149,6 +149,7 @@ REQUIRED_FILES=(
   "${THEME_DIR}/gtk-4.0/gtk.css"
   "${THEME_DIR}/fontconfig/65-aether-fonts.conf"
   "${THEME_DIR}/foot/foot.ini"
+  "${THEME_DIR}/ghostty/config"
   "${THEME_DIR}/vscode/settings.json"
   "${THEME_DIR}/chrome/aether-light-policy.json"
   "${THEME_DIR}/dconf/01-aether-light"
@@ -185,6 +186,7 @@ install -d -m 0755 \
   "${STAGE_ROOT}/etc/skel/.config/gtk-3.0" \
   "${STAGE_ROOT}/etc/skel/.config/gtk-4.0" \
   "${STAGE_ROOT}/etc/skel/.config/foot" \
+  "${STAGE_ROOT}/etc/skel/.config/ghostty" \
   "${STAGE_ROOT}/etc/skel/.config/Code/User"
 
 # 1. Compiled Rust daemon & shell-host binaries
@@ -254,6 +256,7 @@ install -m 0644 "${THEME_DIR}/gtk-3.0/gtk.css" "${STAGE_ROOT}/etc/skel/.config/g
 install -m 0644 "${THEME_DIR}/gtk-4.0/settings.ini" "${STAGE_ROOT}/etc/skel/.config/gtk-4.0/settings.ini"
 install -m 0644 "${THEME_DIR}/gtk-4.0/gtk.css" "${STAGE_ROOT}/etc/skel/.config/gtk-4.0/gtk.css"
 install -m 0644 "${THEME_DIR}/foot/foot.ini" "${STAGE_ROOT}/etc/skel/.config/foot/foot.ini"
+install -m 0644 "${THEME_DIR}/ghostty/config" "${STAGE_ROOT}/etc/skel/.config/ghostty/config"
 install -m 0644 "${THEME_DIR}/vscode/settings.json" "${STAGE_ROOT}/etc/skel/.config/Code/User/settings.json"
 
 # Verification manifest

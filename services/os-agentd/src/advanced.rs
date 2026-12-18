@@ -656,6 +656,146 @@ pub async fn analyze_screen(
     }
 }
 
+/// Discovers actually installed desktop & AI apps on the system (zero fake/uninstalled apps).
+pub fn list_installed_apps_blocking() -> Value {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/aios".to_string());
+    let local_bin = format!("{home}/.local/bin");
+    let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_string());
+    let search_dirs: Vec<String> = std::iter::once(local_bin)
+        .chain(path_env.split(':').map(ToString::to_string))
+        .collect();
+
+    let exists_bin = |bin: &str| -> bool {
+        search_dirs
+            .iter()
+            .any(|dir| Path::new(dir).join(bin).is_file())
+    };
+
+    let candidates: &[(&str, &str, &str, &str, &str)] = &[
+        ("ghostty", "Ghostty", "terminal", "ghostty", "gui"),
+        ("foot", "Foot Terminal", "terminal", "foot", "gui"),
+        ("zed", "Zed AI Editör", "editor", "zed", "gui"),
+        ("code", "VS Code", "editor", "code", "gui"),
+        ("zen-browser", "Zen Browser", "browser", "zen-browser", "gui"),
+        ("google-chrome", "Google Chrome", "browser", "google-chrome", "gui"),
+        ("evince", "Evince PDF", "docs", "evince", "gui"),
+        ("yazi", "Yazi Dosyalar", "files", "yazi", "tui"),
+        ("lm-studio", "LM Studio", "ai", "lm-studio", "gui"),
+        ("jan", "Jan AI", "ai", "jan", "gui"),
+        ("anything-llm", "AnythingLLM", "ai", "anything-llm", "gui"),
+        ("remmina", "Remmina", "system", "remmina", "gui"),
+        ("gparted", "GParted", "system", "gparted", "gui"),
+        ("ghex", "GHex", "dev", "ghex", "gui"),
+        ("ollama", "Ollama", "ai-cli", "ollama", "cli"),
+        ("claude", "Claude Code", "ai-cli", "claude", "cli"),
+        ("opencode", "OpenCode", "ai-cli", "opencode", "cli"),
+        ("codex", "Codex CLI", "ai-cli", "codex", "cli"),
+        ("goose", "Goose Agent", "ai-cli", "goose", "cli"),
+        ("screenpipe", "Screenpipe", "ai-cli", "screenpipe", "cli"),
+        ("n8n", "n8n Studio", "ai-cli", "n8n", "cli"),
+        ("herdr", "Herdr", "ai-cli", "herdr", "cli"),
+    ];
+
+    let mut apps = Vec::new();
+    for &(bin, name, category, launch_id, kind) in candidates {
+        if exists_bin(bin) {
+            apps.push(json!({
+                "id": bin,
+                "name": name,
+                "category": category,
+                "launch_id": launch_id,
+                "kind": kind,
+            }));
+        }
+    }
+    json!({ "ok": true, "apps": apps })
+}
+
+/// Lists real directory entries safely for the Light Liquid Glass File Explorer,
+/// strictly blocking secret paths via `PolicyEngine::is_secret_path`.
+pub fn fs_list_blocking(raw_path: Option<&str>) -> Result<Value, (i32, String)> {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/aios".to_string());
+    let requested = raw_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s == "~" {
+                home.clone()
+            } else if let Some(rest) = s.strip_prefix("~/") {
+                format!("{home}/{rest}")
+            } else {
+                s.to_string()
+            }
+        })
+        .unwrap_or_else(|| home.clone());
+
+    if PolicyEngine::is_secret_path(&requested) {
+        return Err((-32003, format!("Gizli dizin erişimi engellendi: {requested}")));
+    }
+
+    let path = std::path::PathBuf::from(&requested);
+    if !path.is_dir() {
+        return Err((-32602, format!("Dizin bulunamadı: {requested}")));
+    }
+
+    let mut entries = Vec::new();
+    let rd = std::fs::read_dir(&path)
+        .map_err(|e| (-32000, format!("Dizin okunamadı ({requested}): {e}")))?;
+
+    for item in rd.flatten() {
+        let entry_path = item.path();
+        let entry_str = entry_path.to_string_lossy().to_string();
+        if PolicyEngine::is_secret_path(&entry_str) {
+            continue;
+        }
+        let Some(name) = item.file_name().to_str().map(ToString::to_string) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let meta = item.metadata().ok();
+        let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+        let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified_at = meta
+            .and_then(|m| m.modified().ok())
+            .map(|t| chrono::DateTime::<Utc>::from(t).to_rfc3339())
+            .unwrap_or_default();
+        entries.push(json!({
+            "name": name,
+            "path": entry_str,
+            "is_dir": is_dir,
+            "size_bytes": size_bytes,
+            "modified_at": modified_at,
+        }));
+    }
+
+    entries.sort_by(|a, b| {
+        let ad = a["is_dir"].as_bool().unwrap_or(false);
+        let bd = b["is_dir"].as_bool().unwrap_or(false);
+        bd.cmp(&ad).then_with(|| {
+            a["name"]
+                .as_str()
+                .unwrap_or("")
+                .to_lowercase()
+                .cmp(&b["name"].as_str().unwrap_or("").to_lowercase())
+        })
+    });
+
+    let parent = path
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .filter(|p| !PolicyEngine::is_secret_path(p));
+
+    Ok(json!({
+        "ok": true,
+        "path": path.to_string_lossy(),
+        "home": home,
+        "parent": parent,
+        "entries": entries,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

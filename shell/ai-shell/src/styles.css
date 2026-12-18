@@ -2640,3 +2640,101 @@ button {
   font-size: 13.5px;
   color: var(--ink-3);
 }
+
+/* ============================================================================
+ * Installed Apps Dock & Live Right-Side AI Copilot Drawer
+ * ============================================================================ */
+.mcp-action-pill.is-accent {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.installed-apps-dock {
+  margin-top: 14px;
+  padding: 6px 10px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.dock-app-chip {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  transition: background 140ms ease, transform 120ms ease;
+}
+
+.dock-app-chip:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.copilot-drawer-anchor {
+  position: fixed;
+  top: 72px;
+  right: 24px;
+  bottom: 92px;
+  width: min(440px, 92vw);
+  z-index: 72;
+  display: flex;
+}
+
+.copilot-drawer-shell {
+  flex: 1;
+  border-radius: 28px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.copilot-messages-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.copilot-msg {
+  border-radius: 16px;
+  padding: 11px 14px;
+  font-size: 13.5px;
+  line-height: 1.48;
+  text-align: left;
+}
+
+.copilot-msg.is-user {
+  align-self: flex-end;
+  max-width: 86%;
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.copilot-msg.is-assistant {
+  align-self: stretch;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  color: var(--ink);
+}
+
+.copilot-input-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 5px 6px 5px 16px;
+}

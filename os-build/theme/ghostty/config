@@ -1,0 +1,28 @@
+# Aether AI OS — Ghostty Light Liquid Glass Terminal Theme
+font-family = JetBrains Mono
+font-size = 11
+background = f8faff
+foreground = 0f172a
+cursor-color = 2563eb
+selection-background = dbeafe
+selection-foreground = 0f172a
+window-padding-x = 14
+window-padding-y = 12
+window-decoration = false
+background-opacity = 0.94
+palette = 0=#1e293b
+palette = 1=#dc2626
+palette = 2=#059669
+palette = 3=#d97706
+palette = 4=#2563eb
+palette = 5=#7c3aed
+palette = 6=#0284c7
+palette = 7=#cbd5e1
+palette = 8=#64748b
+palette = 9=#ef4444
+palette = 10=#10b981
+palette = 11=#f59e0b
+palette = 12=#3b82f6
+palette = 13=#8b5cf6
+palette = 14=#0ea5e9
+palette = 15=#f8fafc

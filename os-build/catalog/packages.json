@@ -1,13 +1,17 @@
 {
-  "version": 1,
+  "version": 2,
   "categories": [
     {
       "id": "ai-agents",
-      "name": "AI Kodlama Ajanları"
+      "name": "AI Ajanları & Bilgisayar Kullanımı"
+    },
+    {
+      "id": "modern-apps",
+      "name": "Modern Wayland Uygulamaları"
     },
     {
       "id": "local-llm",
-      "name": "Yerel LLM & Fine-Tuning"
+      "name": "Yerel LLM, Ses & Kümeleme"
     },
     {
       "id": "dev-tools",
@@ -56,6 +60,51 @@
       "default_selected": false
     },
     {
+      "id": "goose",
+      "name": "Goose AI Agent",
+      "category": "ai-agents",
+      "description": "Linux Foundation Rust tabanlı, MCP destekli yerel OS ve kodlama ajanı.",
+      "method": "curl_script",
+      "source": "https://github.com/block/goose/releases/download/stable/download_cli.sh",
+      "default_selected": false
+    },
+    {
+      "id": "agent-tars",
+      "name": "Agent TARS (UI-TARS)",
+      "category": "ai-agents",
+      "description": "ByteDance görsel bilgisayar ve web tarayıcı kontrol (Computer Use) ajanı.",
+      "method": "npm_global",
+      "source": "@agent-tars/cli",
+      "default_selected": false
+    },
+    {
+      "id": "browser-use",
+      "name": "Browser-Use Web Ajanı",
+      "category": "ai-agents",
+      "description": "LLM'lerin web sitelerinde insan gibi gezerek görev tamamlamasını sağlayan ajan.",
+      "method": "pip_venv",
+      "source": "browser-use",
+      "default_selected": false
+    },
+    {
+      "id": "open-interpreter",
+      "name": "Open Interpreter",
+      "category": "ai-agents",
+      "description": "Doğal dille yerel Python/Bash kodu yazıp çalıştıran bilgisayar kontrol ajanı.",
+      "method": "pip_venv",
+      "source": "open-interpreter",
+      "default_selected": false
+    },
+    {
+      "id": "screenpipe",
+      "name": "Screenpipe (OCR Hafıza)",
+      "category": "ai-agents",
+      "description": "Sürekli yerel ekran OCR ve ses kaydı yapan, MCP destekli ajan bellek motoru.",
+      "method": "curl_script",
+      "source": "https://screenpi.pe/cli",
+      "default_selected": false
+    },
+    {
       "id": "hermes",
       "name": "Hermes",
       "category": "ai-agents",
@@ -92,12 +141,66 @@
       "default_selected": false
     },
     {
+      "id": "zed",
+      "name": "Zed AI Editör",
+      "category": "modern-apps",
+      "description": "Rust + Vulkan GPU hızlandırmalı, yerleşik AI ajan ve MCP destekli modern editör.",
+      "method": "curl_script",
+      "source": "https://zed.dev/install.sh",
+      "default_selected": false
+    },
+    {
+      "id": "zen-browser",
+      "name": "Zen Browser",
+      "category": "modern-apps",
+      "description": "Yan sekmeli, bölünmüş ekranlı, gizlilik odaklı modern Wayland web tarayıcı.",
+      "method": "appimage",
+      "source": "https://github.com/zen-browser/desktop/releases/latest/download/zen-x86_64.AppImage",
+      "default_selected": false
+    },
+    {
+      "id": "ghostty",
+      "name": "Ghostty Terminal",
+      "category": "modern-apps",
+      "description": "GPU hızlandırmalı, modern tipografiye sahip GTK4/Wayland terminal.",
+      "method": "apt",
+      "source": "ghostty",
+      "default_selected": false
+    },
+    {
+      "id": "yazi",
+      "name": "Yazi Dosya Yöneticisi",
+      "category": "modern-apps",
+      "description": "Rust tabanlı, asenkron ve anlık görsel önizlemeli ultra hızlı dosya yöneticisi.",
+      "method": "custom_url",
+      "source": "https://github.com/sxyazi/yazi/releases/latest/download/yazi-x86_64-unknown-linux-gnu.zip",
+      "default_selected": false
+    },
+    {
       "id": "ollama",
       "name": "Ollama",
       "category": "local-llm",
       "description": "Yerel LLM çalıştırıcı ve model yöneticisi (11434 portu).",
       "method": "curl_script",
       "source": "https://ollama.com/install.sh",
+      "default_selected": false
+    },
+    {
+      "id": "jan",
+      "name": "Jan (Yerel ChatGPT)",
+      "category": "local-llm",
+      "description": "Tamamen internetsiz çalışan açık kaynak yerel AI sohbet ve model stüdyosu.",
+      "method": "deb_url",
+      "source": "https://github.com/janhq/jan/releases/download/v0.8.8/Jan_0.8.8_amd64.deb",
+      "default_selected": false
+    },
+    {
+      "id": "anything-llm",
+      "name": "AnythingLLM RAG",
+      "category": "local-llm",
+      "description": "PDF/kod/not dokümanlarını yerel bilgi tabanına dönüştüren hepsi bir arada AI uygulaması.",
+      "method": "appimage",
+      "source": "https://cdn.anythingllm.com/latest/AnythingLLMDesktop.AppImage",
       "default_selected": false
     },
     {
@@ -119,12 +222,39 @@
       "default_selected": false
     },
     {
+      "id": "exo",
+      "name": "Exo GPU Kümesi",
+      "category": "local-llm",
+      "description": "Yerel ağdaki cihazları birleştirip büyük yerel LLM modellerini dağıtık çalıştırır.",
+      "method": "custom_url",
+      "source": "https://github.com/exo-explore/exo",
+      "default_selected": false
+    },
+    {
       "id": "unsloth",
       "name": "Unsloth",
       "category": "local-llm",
       "description": "Düşük bellek tüketimli hızlı LoRA/QLoRA model ince ayar kütüphanesi.",
       "method": "pip_venv",
       "source": "unsloth",
+      "default_selected": false
+    },
+    {
+      "id": "openwakeword",
+      "name": "openWakeWord",
+      "category": "local-llm",
+      "description": "Sürekli, sıfır bulutlu ONNX uyandırma kelimesi (Hey Aether) motoru.",
+      "method": "pip_venv",
+      "source": "openwakeword",
+      "default_selected": false
+    },
+    {
+      "id": "kokoro-tts",
+      "name": "Kokoro-82M TTS",
+      "category": "local-llm",
+      "description": "Ultra hızlı, doğal insan sesli açık ağırlıklı yerel konuşma sentezi motoru.",
+      "method": "pip_venv",
+      "source": "kokoro-onnx",
       "default_selected": false
     },
     {
@@ -143,6 +273,15 @@
       "description": "Yerel ve bulut 100+ LLM sağlayıcı arasında OpenAI uyumlu akıllı yönlendirici.",
       "method": "pip_venv",
       "source": "litellm",
+      "default_selected": false
+    },
+    {
+      "id": "n8n",
+      "name": "n8n AI Otomasyon",
+      "category": "dev-tools",
+      "description": "Görsel düğüm tabanlı AI ajan, MCP ve uygulama iş akışı otomasyon stüdyosu.",
+      "method": "npm_global",
+      "source": "n8n",
       "default_selected": false
     },
     {

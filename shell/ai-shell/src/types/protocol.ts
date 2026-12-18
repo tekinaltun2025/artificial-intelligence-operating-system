@@ -237,6 +237,30 @@ export interface SemanticViewResult {
   summary: string;
 }
 
+export interface InstalledApp {
+  id: string;
+  name: string;
+  category: string;
+  launch_id: string;
+  kind: 'gui' | 'tui' | 'cli' | string;
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size_bytes: number;
+  modified_at: string;
+}
+
+export interface FsListResult {
+  ok: boolean;
+  path: string;
+  home: string;
+  parent: string | null;
+  entries: FsEntry[];
+}
+
 export interface VoiceModelStatus {
   whisper_ready: boolean;
   piper_ready: boolean;
@@ -333,6 +357,8 @@ export type IpcRequestMethod =
   | 'agent.toggle_trigger'
   | 'agent.semantic_view_create'
   | 'agent.recall'
+  | 'agent.list_installed_apps'
+  | 'agent.fs_list'
   | 'memory.index'
   | 'memory.search'
   | 'memory.stats'

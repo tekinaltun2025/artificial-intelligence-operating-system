@@ -11,6 +11,8 @@ import type {
   CatalogInstallItemResult,
   CatalogInstallResult,
   CatalogPackage,
+  FsListResult,
+  InstalledApp,
   IpcNotificationMethod,
   IpcRequestMethod,
   JsonRpcNotification,
@@ -563,6 +565,35 @@ export class AiosIpcClient {
     return Array.isArray(res?.hits) ? res.hits : [];
   }
 
+  async listInstalledApps(): Promise<InstalledApp[]> {
+    const res = await this.call<{ apps?: InstalledApp[] }>('agent.list_installed_apps', {});
+    return Array.isArray(res?.apps) ? res.apps : [];
+  }
+
+  async listFiles(path?: string): Promise<FsListResult> {
+    return this.call<FsListResult>('agent.fs_list', path ? { path } : {});
+  }
+
+  async saveContext(
+    contextId: string,
+    agentId: string,
+    messages: { role: string; content: string }[],
+  ): Promise<void> {
+    await this.call('agent.context_save', {
+      context_id: contextId,
+      agent_id: agentId,
+      messages,
+    });
+  }
+
+  async restoreContext(
+    contextId: string,
+  ): Promise<{ messages?: { role: string; content: string }[] }> {
+    return this.call<{ messages?: { role: string; content: string }[] }>('agent.context_restore', {
+      context_id: contextId,
+    });
+  }
+
   async sendSurfaceCommand(command: SurfaceCommand): Promise<{ ok: boolean }> {
     return this.call<{ ok: boolean }>('surface.command', { ...command });
   }
@@ -873,6 +904,18 @@ export class AiosIpcClient {
 
       case 'agent.recall':
         return { hits: [] };
+
+      case 'agent.list_installed_apps':
+        return { apps: [] };
+
+      case 'agent.fs_list':
+        throw new Error('Sistem servisi (aios-bridge) bağlı değil.');
+
+      case 'agent.context_save':
+        return { ok: false };
+
+      case 'agent.context_restore':
+        return { messages: [] };
 
       case 'agent.semantic_view_create':
         return {

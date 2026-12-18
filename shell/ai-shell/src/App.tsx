@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CardRenderer } from './components/CardRenderer';
+import { CopilotDrawer } from './components/CopilotDrawer';
+import { FilesView } from './components/FilesView';
 import {
   IconCheck,
   IconCpu,
   IconFileText,
   IconGrid,
   IconLock,
+  IconPrismLogo,
   IconScan,
   IconSearch,
   IconSettings,
@@ -25,6 +28,7 @@ import type {
   AgentResponse,
   Card,
   CardAction,
+  InstalledApp,
   MemorySearchHit,
   PolicyAuditEventParams,
   ShellUxState,
@@ -81,6 +85,9 @@ export const App: React.FC = () => {
   const [approving, setApproving] = useState(false);
   const [quickControlOpen, setQuickControlOpen] = useState(false);
   const [packagePickerOpen, setPackagePickerOpen] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [installedApps, setInstalledApps] = useState<InstalledApp[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'audit' | 'snapshots' | 'jobs' | 'kernel'>('audit');
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -95,6 +102,7 @@ export const App: React.FC = () => {
     setPaletteOpen(false);
     setQuickControlOpen(false);
     setPackagePickerOpen(false);
+    setFilesOpen(false);
     setSettingsOpen(false);
     setPendingApproval(null);
   }, []);
@@ -171,6 +179,10 @@ export const App: React.FC = () => {
           .getConfig()
           .then((cfg) => setWakeWordEnabled(Boolean(cfg.wake_word_enabled)))
           .catch(() => undefined);
+        void ipc
+          .listInstalledApps()
+          .then((apps) => setInstalledApps(apps))
+          .catch(() => undefined);
       } else {
         setTelemetry(null);
       }
@@ -227,12 +239,13 @@ export const App: React.FC = () => {
   }, [paletteOpen]);
 
   const launchNativeApp = useCallback(
-    async (appId: string, label: string) => {
+    async (appId: string, label: string, target?: string) => {
       setPaletteOpen(false);
       try {
         const res = await ipc.sendSurfaceCommand({
           action: 'launch_embedded',
           app_id: appId,
+          target,
           layout: 'left_70',
         });
         if (res.ok) {
@@ -435,11 +448,18 @@ export const App: React.FC = () => {
         void handleLockScreen();
         return;
       }
+      if (e.altKey && e.code === 'Space') {
+        e.preventDefault();
+        setQuickControlOpen(false);
+        setCopilotOpen((p) => !p);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSettingsOpen(false);
         setQuickControlOpen(false);
         setPackagePickerOpen(false);
+        setFilesOpen(false);
         setPaletteOpen((p) => !p);
         return;
       }
@@ -449,8 +469,9 @@ export const App: React.FC = () => {
         return;
       }
       if (e.key === 'Escape') {
-        if (paletteOpen || quickControlOpen || settingsOpen || packagePickerOpen) {
+        if (paletteOpen || quickControlOpen || settingsOpen || packagePickerOpen || filesOpen || copilotOpen) {
           closeAllOverlays();
+          setCopilotOpen(false);
           return;
         }
         if (pendingApproval) {
@@ -477,6 +498,8 @@ export const App: React.FC = () => {
     };
   }, [
     closeAllOverlays,
+    copilotOpen,
+    filesOpen,
     handleBargeIn,
     handleLockScreen,
     handlePttStart,
@@ -585,8 +608,12 @@ export const App: React.FC = () => {
     uxState === 'listening' ||
     uxState === 'streaming';
 
-  const hideTopBar = packagePickerOpen;
-  const hideBottomVoice = packagePickerOpen || uxState === 'approval';
+  const hideTopBar = packagePickerOpen || filesOpen;
+  const hideBottomVoice = packagePickerOpen || filesOpen || uxState === 'approval';
+  const dockGuiApps = installedApps.filter(
+    (app) => app.kind === 'gui' && app.id !== 'foot' && app.id !== 'ghostty',
+  );
+  const preferredTerminal = installedApps.some((a) => a.id === 'ghostty') ? 'ghostty' : 'foot';
 
   return (
     <main
@@ -671,8 +698,37 @@ export const App: React.FC = () => {
             <div className="ambient-quick-row" role="group" aria-label="Hızlı Sistem Eylemleri">
               <button
                 type="button"
+                className="mcp-action-pill is-accent"
+                onClick={() => {
+                  setQuickControlOpen(false);
+                  setCopilotOpen((p) => !p);
+                }}
+              >
+                <IconPrismLogo size={15} />
+                <span>AI Copilot</span>
+              </button>
+
+              <button
+                type="button"
                 className="mcp-action-pill"
-                onClick={() => void launchNativeApp('foot', 'Terminal (foot)')}
+                onClick={() => {
+                  closeAllOverlays();
+                  setFilesOpen(true);
+                }}
+              >
+                <IconFileText size={15} />
+                <span>Dosyalar</span>
+              </button>
+
+              <button
+                type="button"
+                className="mcp-action-pill"
+                onClick={() =>
+                  void launchNativeApp(
+                    preferredTerminal,
+                    preferredTerminal === 'ghostty' ? 'Ghostty Terminal' : 'Terminal (foot)',
+                  )
+                }
               >
                 <IconTerminal size={15} />
                 <span>Terminal</span>
@@ -695,6 +751,7 @@ export const App: React.FC = () => {
                 className="mcp-action-pill"
                 onClick={() => {
                   setSettingsOpen(false);
+                  setCopilotOpen(false);
                   setQuickControlOpen((p) => !p);
                 }}
               >
@@ -714,6 +771,22 @@ export const App: React.FC = () => {
                 <span>Ayarlar</span>
               </button>
             </div>
+
+            {/* Real Installed Desktop Apps Dock (auto-populated ONLY with installed apps) */}
+            {dockGuiApps.length > 0 && (
+              <div className="lg-surface lg-pill installed-apps-dock" aria-label="Kurulu Uygulamalar">
+                {dockGuiApps.map((app) => (
+                  <button
+                    key={app.id}
+                    type="button"
+                    className="dock-app-chip"
+                    onClick={() => void launchNativeApp(app.launch_id, app.name)}
+                  >
+                    <span>{app.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Live Agent Response Cards (only shown when os-agentd actually returns cards) */}
@@ -1038,15 +1111,42 @@ export const App: React.FC = () => {
         onClose={() => setQuickControlOpen(false)}
       />
 
-      {/* Real 22-Package AI Hub */}
+      {/* Real 37-Package AI & Modern Apps Hub */}
       <OnboardingModal
         open={packagePickerOpen}
         ipc={ipc}
         connectionMode={connectionMode}
         telemetry={telemetry}
         isPowerSave={isPowerSave}
-        onClose={() => setPackagePickerOpen(false)}
+        onClose={() => {
+          setPackagePickerOpen(false);
+          if (connectionMode === 'live') {
+            void ipc.listInstalledApps().then((apps) => setInstalledApps(apps)).catch(() => undefined);
+          }
+        }}
         onConfigSaved={handleConfigSaved}
+      />
+
+      {/* Modern Light Liquid Glass File & Semantic Explorer */}
+      <FilesView
+        open={filesOpen}
+        ipc={ipc}
+        connectionMode={connectionMode}
+        onLaunchApp={(appId, label, target) => void launchNativeApp(appId, label, target)}
+        onStatusNotice={setStatusNotice}
+        onClose={() => setFilesOpen(false)}
+      />
+
+      {/* Live Right-Side AI Copilot Drawer (Alt+Space) */}
+      <CopilotDrawer
+        open={copilotOpen}
+        ipc={ipc}
+        connectionMode={connectionMode}
+        onCardAction={handleCardAction}
+        onAnalyzeScreen={() => void handleAnalyzeScreen()}
+        onCommitBrightness={handleCommitBrightness}
+        onCommitVolume={handleCommitVolume}
+        onClose={() => setCopilotOpen(false)}
       />
 
       {/* Bottom Floating VoicePill */}
