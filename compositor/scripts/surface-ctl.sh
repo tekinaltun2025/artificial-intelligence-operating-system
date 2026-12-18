@@ -120,6 +120,8 @@ launch_app() {
     htop) native_bin="foot" ; target="-e htop" ;;
     org.remmina.Remmina|remmina) native_bin="remmina" ;;
     gparted) native_bin="gparted" ;;
+    ghex|hex) native_bin="ghex" ;;
+    lm-studio) native_bin="lm-studio" ;;
     *)
       if command -v "$app_id" >/dev/null 2>&1; then
         native_bin="$app_id"

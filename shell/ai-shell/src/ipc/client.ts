@@ -3,6 +3,7 @@ import type {
   AgentResponse,
   AgentTurnRequest,
   ApprovalToken,
+  BackgroundJob,
   CardAction,
   CatalogInstallItemResult,
   CatalogInstallResult,
@@ -12,14 +13,20 @@ import type {
   JsonRpcNotification,
   JsonRpcRequest,
   JsonRpcResponse,
+  LlmTestResult,
   McpToolDef,
   MemorySearchHit,
   MemorySearchResponse,
+  MemoryStats,
+  ScreenAnalysisResult,
+  SnapshotInfo,
   SurfaceCommand,
   SystemTelemetry,
   VoiceModelStatus,
   VoiceModelsFetchResult,
   VoiceStateNotificationParams,
+  WifiConnectResult,
+  WifiScanResult,
 } from '../types/protocol';
 
 export type ConnectionMode = 'connecting' | 'live' | 'demo';
@@ -411,9 +418,14 @@ export class AiosIpcClient {
         params,
       };
       const timeoutMs =
-        method === 'agent.install_catalog' || method === 'agent.fetch_voice_models'
+        method === 'agent.install_catalog' ||
+        method === 'agent.fetch_voice_models' ||
+        method === 'agent.create_snapshot' ||
+        method === 'agent.restore_snapshot'
           ? 600_000
-          : 15_000;
+          : method === 'agent.analyze_screen' || method === 'agent.wifi_connect'
+            ? 30_000
+            : 15_000;
       return new Promise<R>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           this.pending.delete(id);
@@ -446,6 +458,53 @@ export class AiosIpcClient {
 
   async fetchVoiceModels(): Promise<VoiceModelsFetchResult> {
     return this.call<VoiceModelsFetchResult>('agent.fetch_voice_models', {});
+  }
+
+  async scanWifi(): Promise<WifiScanResult> {
+    return this.call<WifiScanResult>('agent.wifi_scan', {});
+  }
+
+  async connectWifi(ssid: string, password?: string): Promise<WifiConnectResult> {
+    return this.call<WifiConnectResult>('agent.wifi_connect', {
+      ssid,
+      password: password ?? '',
+    });
+  }
+
+  async listSnapshots(): Promise<SnapshotInfo[]> {
+    const res = await this.call<{ ok?: boolean; snapshots?: SnapshotInfo[] }>(
+      'agent.list_snapshots',
+      {},
+    );
+    return Array.isArray(res?.snapshots) ? res.snapshots : [];
+  }
+
+  async createSnapshot(label: string, target: string): Promise<{ ok: boolean; summary?: string }> {
+    return this.call<{ ok: boolean; summary?: string }>('agent.create_snapshot', {
+      label,
+      target,
+    });
+  }
+
+  async restoreSnapshot(id: string): Promise<{ ok: boolean; summary?: string }> {
+    return this.call<{ ok: boolean; summary?: string }>('agent.restore_snapshot', { id });
+  }
+
+  async analyzeScreen(prompt = ''): Promise<ScreenAnalysisResult> {
+    return this.call<ScreenAnalysisResult>('agent.analyze_screen', { prompt });
+  }
+
+  async testLlm(): Promise<LlmTestResult> {
+    return this.call<LlmTestResult>('agent.test_llm', {});
+  }
+
+  async listJobs(): Promise<BackgroundJob[]> {
+    const res = await this.call<{ jobs?: BackgroundJob[] }>('agent.list_jobs', {});
+    return Array.isArray(res?.jobs) ? res.jobs : [];
+  }
+
+  async getMemoryStats(): Promise<MemoryStats> {
+    return this.call<MemoryStats>('memory.stats', {});
   }
 
   async sendSurfaceCommand(command: SurfaceCommand): Promise<{ ok: boolean }> {
@@ -687,6 +746,50 @@ export class AiosIpcClient {
 
       case 'memory.search':
         return { hits: [] } satisfies MemorySearchResponse;
+
+      case 'memory.stats':
+        return { document_count: 0, watched_dirs: [] } satisfies MemoryStats;
+
+      case 'agent.wifi_scan':
+        return {
+          ok: false,
+          available: false,
+          networks: [],
+          error: 'Sistem servisi (aios-bridge) bağlı değil.',
+        } satisfies WifiScanResult;
+
+      case 'agent.wifi_connect':
+        return {
+          ok: false,
+          ssid: String(params.ssid ?? ''),
+          summary: 'Sistem servisi (aios-bridge) bağlı değil.',
+        } satisfies WifiConnectResult;
+
+      case 'agent.list_snapshots':
+        return { ok: false, snapshots: [] };
+
+      case 'agent.create_snapshot':
+      case 'agent.restore_snapshot':
+        return { ok: false, summary: 'Sistem servisi (aios-bridge) bağlı değil.' };
+
+      case 'agent.analyze_screen':
+        return {
+          ok: false,
+          image_path: '',
+          used_vision_llm: false,
+          summary: 'Sistem servisi (aios-bridge) bağlı değil.',
+        } satisfies ScreenAnalysisResult;
+
+      case 'agent.test_llm':
+        return {
+          ok: false,
+          endpoint: '',
+          latency_ms: 0,
+          message: 'Sistem servisi (aios-bridge) bağlı değil.',
+        } satisfies LlmTestResult;
+
+      case 'agent.list_jobs':
+        return { jobs: [] };
 
       default:
         return { ok: false };

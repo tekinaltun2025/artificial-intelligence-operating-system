@@ -50,6 +50,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if llm_config.local_endpoint.is_none() && !runtime_cfg.local_llm_url.trim().is_empty() {
         llm_config.local_endpoint = Some(runtime_cfg.local_llm_url.trim().to_string());
     }
+    if !runtime_cfg.local_llm_model.trim().is_empty() {
+        llm_config.local_model = runtime_cfg.local_llm_model.trim().to_string();
+    }
+    if llm_config.cloud_api_key.is_none() {
+        llm_config.cloud_api_key = runtime_cfg
+            .cloud_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+    }
     if llm_config.cloud_endpoint.is_none() {
         llm_config.cloud_endpoint = runtime_cfg
             .cloud_llm_url

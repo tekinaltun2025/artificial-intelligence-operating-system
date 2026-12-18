@@ -1,13 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
-import type { AgentConfig, PolicyAuditEventParams, SystemTelemetry } from '../types/protocol';
-import { IconCheck, IconDownload, IconLock, IconSearch } from './Icons';
+import type {
+  AgentConfig,
+  BackgroundJob,
+  MemoryStats,
+  PolicyAuditEventParams,
+  SnapshotInfo,
+  SystemTelemetry,
+} from '../types/protocol';
+import { IconCheck, IconDownload, IconLock, IconSearch, IconUndo } from './Icons';
 
 interface SettingsAuditViewProps {
   ipc: AiosIpcClient;
   connectionMode: ConnectionMode;
   telemetry: SystemTelemetry | null;
   auditEvents: PolicyAuditEventParams[];
+  initialTab?: 'audit' | 'snapshots' | 'jobs';
   powerSave: boolean;
   liquidGlassEnabled: boolean;
   onTogglePowerSave: (v: boolean) => void;
@@ -19,7 +27,7 @@ interface SettingsAuditViewProps {
   onClose: () => void;
 }
 
-function formatAuditTime(ts: string): string {
+function formatTime(ts: string): string {
   const date = new Date(ts);
   if (Number.isNaN(date.getTime())) return ts;
   return date.toLocaleTimeString('tr-TR', {
@@ -29,11 +37,19 @@ function formatAuditTime(ts: string): string {
   });
 }
 
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   ipc,
   connectionMode,
   telemetry,
   auditEvents,
+  initialTab = 'audit',
   powerSave,
   liquidGlassEnabled,
   onTogglePowerSave,
@@ -47,12 +63,38 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   const [airGapped, setAirGapped] = useState(true);
   const [wakeWordEnabled, setWakeWordEnabled] = useState(true);
   const [localLlmUrl, setLocalLlmUrl] = useState('http://127.0.0.1:8080/v1/chat/completions');
+  const [localLlmModel, setLocalLlmModel] = useState('qwen2.5:latest');
   const [cloudLlmUrl, setCloudLlmUrl] = useState('');
+  const [cloudApiKey, setCloudApiKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const [testingLlm, setTestingLlm] = useState(false);
+  const [llmTestMsg, setLlmTestMsg] = useState<string | null>(null);
   const [fetchingModels, setFetchingModels] = useState(false);
 
+  const [rightTab, setRightTab] = useState<'audit' | 'snapshots' | 'jobs'>(initialTab);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'tier2' | 'denied'>('all');
+
+  const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
+  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
+  const [snapTarget, setSnapTarget] = useState('/home/aios/Documents');
+  const [snapBusy, setSnapBusy] = useState(false);
+  const [jobs, setJobs] = useState<BackgroundJob[]>([]);
+
+  const loadAuxData = useCallback(async () => {
+    try {
+      const [stats, snaps, jobList] = await Promise.all([
+        ipc.getMemoryStats().catch(() => null),
+        ipc.listSnapshots().catch(() => []),
+        ipc.listJobs().catch(() => []),
+      ]);
+      if (stats) setMemoryStats(stats);
+      setSnapshots(snaps);
+      setJobs(jobList);
+    } catch {
+      // ignore offline
+    }
+  }, [ipc]);
 
   useEffect(() => {
     let active = true;
@@ -63,13 +105,16 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
         setAirGapped(Boolean(cfg.air_gapped_mode));
         setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
         if (cfg.local_llm_url) setLocalLlmUrl(cfg.local_llm_url);
+        if (cfg.local_llm_model) setLocalLlmModel(cfg.local_llm_model);
         setCloudLlmUrl(cfg.cloud_llm_url ?? '');
+        setCloudApiKey(cfg.cloud_api_key ?? '');
       })
       .catch(() => undefined);
+    void loadAuxData();
     return () => {
       active = false;
     };
-  }, [ipc]);
+  }, [ipc, loadAuxData]);
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,7 +124,9 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
         air_gapped_mode: airGapped,
         wake_word_enabled: wakeWordEnabled,
         local_llm_url: localLlmUrl.trim(),
+        local_llm_model: localLlmModel.trim() || 'local-q4',
         cloud_llm_url: cloudLlmUrl.trim() || null,
+        cloud_api_key: cloudApiKey.trim() || null,
       });
       onConfigSaved(saved);
       onRefreshTelemetry();
@@ -92,6 +139,22 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
     }
   };
 
+  const handleTestLlm = async () => {
+    setTestingLlm(true);
+    setLlmTestMsg(null);
+    try {
+      const res = await ipc.testLlm();
+      setLlmTestMsg(res.message);
+      onStatusNotice(res.message);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Test başarısız.';
+      setLlmTestMsg(msg);
+      onStatusNotice(msg);
+    } finally {
+      setTestingLlm(false);
+    }
+  };
+
   const handleFetchVoiceModels = async () => {
     if (fetchingModels) return;
     setFetchingModels(true);
@@ -100,12 +163,42 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
       const res = await ipc.fetchVoiceModels();
       onStatusNotice(res.summary);
       onRefreshTelemetry();
+      void loadAuxData();
     } catch (err) {
       onStatusNotice(
         err instanceof Error ? `Ses modelleri indirilemedi: ${err.message}` : 'İndirme başarısız.',
       );
     } finally {
       setFetchingModels(false);
+    }
+  };
+
+  const handleCreateSnapshot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!snapTarget.trim() || snapBusy) return;
+    setSnapBusy(true);
+    try {
+      const res = await ipc.createSnapshot('manuel', snapTarget.trim());
+      onStatusNotice(res.summary ?? (res.ok ? 'Anlık görüntü oluşturuldu.' : 'Başarısız.'));
+      void loadAuxData();
+    } catch (err) {
+      onStatusNotice(err instanceof Error ? err.message : 'Anlık görüntü oluşturulamadı.');
+    } finally {
+      setSnapBusy(false);
+    }
+  };
+
+  const handleRestoreSnapshot = async (id: string) => {
+    if (snapBusy) return;
+    setSnapBusy(true);
+    try {
+      const res = await ipc.restoreSnapshot(id);
+      onStatusNotice(res.summary ?? (res.ok ? 'Anlık görüntü geri yüklendi.' : 'Geri yükleme başarısız.'));
+      void loadAuxData();
+    } catch (err) {
+      onStatusNotice(err instanceof Error ? err.message : 'Geri yükleme hatası.');
+    } finally {
+      setSnapBusy(false);
     }
   };
 
@@ -125,8 +218,8 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
   return (
     <div className="settings-stage">
-      <section className="lg-surface settings-glass-window" aria-label="Ayarlar ve Ajan Denetim Günlüğü">
-        {/* Left Column: Real OS & Agent Settings */}
+      <section className="lg-surface settings-glass-window" aria-label="Ayarlar ve Sistem Yönetimi">
+        {/* Left Column: Real OS, LLM, Security & Memory Settings */}
         <div className="settings-col" style={{ overflowY: 'auto', paddingRight: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <h1 className="settings-h1">Ayarlar</h1>
@@ -143,7 +236,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
           <form className="settings-card" onSubmit={(e) => void handleSaveConfig(e)}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
-                AJAN &amp; LLM YAPILANDIRMASI
+                AJAN &amp; LLM YÖNLENDİRİCİ
               </span>
               <span className={`tier-tag ${connectionMode === 'live' ? 't0' : 't2'}`} style={{ fontSize: 10.5 }}>
                 {connectionMode === 'live' ? 'Canlı' : 'Çevrimdışı'}
@@ -153,7 +246,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
             <div className="settings-row">
               <div>
                 <div style={{ fontSize: 13.5, fontWeight: 600 }}>Air-Gapped Mod</div>
-                <div style={{ fontSize: 12, color: '#64748b' }}>Yalnızca yerel LLM uç noktasını kullan</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>Yalnızca yerel LLM kullan</div>
               </div>
               <button
                 type="button"
@@ -171,7 +264,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
             <div className="settings-row">
               <div>
                 <div style={{ fontSize: 13.5, fontWeight: 600 }}>Wake-Word Dinleme</div>
-                <div style={{ fontSize: 12, color: '#64748b' }}>Pil %20 altına inince otomatik durur</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>Pil %20 altına inince durur</div>
               </div>
               <button
                 type="button"
@@ -186,7 +279,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
             <div className="settings-row-divider" />
 
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>Yerel LLM URL</span>
               <input
                 type="url"
@@ -201,7 +294,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
               <button
                 type="button"
                 className="audit-filter-btn"
-                style={{ flex: 1, height: 28, padding: '0 8px', fontSize: 11.5 }}
+                style={{ flex: 1, height: 26, padding: '0 8px', fontSize: 11 }}
                 onClick={() => setLocalLlmUrl('http://127.0.0.1:11434/v1/chat/completions')}
               >
                 Ollama (:11434)
@@ -209,16 +302,27 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
               <button
                 type="button"
                 className="audit-filter-btn"
-                style={{ flex: 1, height: 28, padding: '0 8px', fontSize: 11.5 }}
+                style={{ flex: 1, height: 26, padding: '0 8px', fontSize: 11 }}
                 onClick={() => setLocalLlmUrl('http://127.0.0.1:8080/v1/chat/completions')}
               >
                 llama-server (:8080)
               </button>
             </div>
 
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>Yerel Model Adı</span>
+              <input
+                type="text"
+                className="settings-input mono"
+                value={localLlmModel}
+                onChange={(e) => setLocalLlmModel(e.target.value)}
+                placeholder="qwen2.5:latest veya llava"
+              />
+            </label>
+
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>
-                Bulut LLM URL (İsteğe Bağlı)
+                Bulut LLM URL (Opsiyonel)
               </span>
               <input
                 type="url"
@@ -226,73 +330,107 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 value={cloudLlmUrl}
                 onChange={(e) => setCloudLlmUrl(e.target.value)}
                 disabled={airGapped}
-                placeholder="Air-gapped kapalıysa uç nokta girin"
+                placeholder="https://api.openai.com/v1/chat/completions"
               />
             </label>
 
-            <button
-              type="submit"
-              className="btn-dark-pill"
-              style={{ height: 38, justifyContent: 'center', marginTop: 2 }}
-              disabled={saving}
-            >
-              <IconCheck size={14} />
-              <span>{saving ? 'Kaydediliyor...' : 'Kaydet ve Canlı Uygula'}</span>
-            </button>
-          </form>
-
-          {/* Yerel Ses & LLM Modelleri */}
-          <div className="settings-card">
-            <div className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
-              YEREL SES &amp; LLM MODELLERİ
-            </div>
-
-            <div className="settings-row">
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Whisper STT &amp; Piper TTS</div>
-                <div style={{ fontSize: 12, color: '#64748b' }}>
-                  {telemetry?.voice_models_ready
-                    ? 'Modeller kurulu (/var/lib/aios/models)'
-                    : 'Henüz indirilmedi (~550 MB)'}
-                </div>
-              </div>
-              <span className={`tier-tag ${telemetry?.voice_models_ready ? 't0' : 't2'}`}>
-                {telemetry?.voice_models_ready ? 'Hazır' : 'Eksik'}
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>
+                Bulut API Anahtarı (0600 korumalı)
               </span>
-            </div>
+              <input
+                type="password"
+                className="settings-input mono"
+                value={cloudApiKey}
+                onChange={(e) => setCloudApiKey(e.target.value)}
+                disabled={airGapped}
+                placeholder="İsteğe bağlı Bearer anahtarı"
+              />
+            </label>
 
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+              <button
+                type="submit"
+                className="btn-dark-pill"
+                style={{ flex: 1, height: 36, justifyContent: 'center', fontSize: 13 }}
+                disabled={saving}
+              >
+                <IconCheck size={14} />
+                <span>{saving ? 'Kaydediliyor...' : 'Kaydet'}</span>
+              </button>
               <button
                 type="button"
                 className="btn-white-pill"
-                style={{
-                  flex: 1,
-                  height: 36,
-                  fontSize: 12.5,
-                  border: '1px solid #cbd5e1',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                }}
+                style={{ height: 36, padding: '0 12px', fontSize: 12.5, border: '1px solid #cbd5e1' }}
+                disabled={testingLlm || connectionMode !== 'live'}
+                onClick={() => void handleTestLlm()}
+              >
+                {testingLlm ? '...' : 'Test Et'}
+              </button>
+            </div>
+
+            {llmTestMsg && (
+              <div style={{ fontSize: 12, color: '#334155', background: '#f8fafc', padding: '7px 10px', borderRadius: 10 }}>
+                {llmTestMsg}
+              </div>
+            )}
+          </form>
+
+          {/* Real Semantic Memory & Hardware Security Card */}
+          <div className="settings-card">
+            <div className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
+              ANLAMSAL BELLEK &amp; DONANIM GÜVENLİĞİ
+            </div>
+
+            <div className="settings-row">
+              <span style={{ fontSize: 13, fontWeight: 600 }}>İndeksli Belge / Pano</span>
+              <span className="tier-tag t0">
+                {memoryStats ? `${memoryStats.document_count} kayıt` : '—'}
+              </span>
+            </div>
+
+            <div className="settings-row">
+              <span style={{ fontSize: 13, fontWeight: 600 }}>TPM 2.0 / Biyometrik</span>
+              <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
+                {telemetry
+                  ? `${telemetry.tpm2_present ? 'TPM2 Var' : 'TPM2 Yok'} · ${
+                      telemetry.biometric_available ? 'Parmak İzi Var' : 'Parmak İzi Yok'
+                    }`
+                  : '—'}
+              </span>
+            </div>
+
+            <div className="settings-row-divider" />
+
+            <div className="settings-row">
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>Whisper &amp; Piper Modelleri</div>
+                <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                  {telemetry?.voice_models_ready ? 'Kurulu (/var/lib/aios/models)' : 'Henüz indirilmedi'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="audit-filter-btn"
+                style={{ height: 30, padding: '0 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
                 disabled={fetchingModels || connectionMode !== 'live'}
                 onClick={() => void handleFetchVoiceModels()}
               >
-                <IconDownload size={14} />
-                <span>{fetchingModels ? 'İndiriliyor...' : 'Ses Modellerini İndir'}</span>
+                <IconDownload size={12} />
+                <span>{fetchingModels ? 'İndiriliyor...' : 'İndir'}</span>
               </button>
-
-              {!telemetry?.llm_ready && (
-                <button
-                  type="button"
-                  className="btn-white-pill"
-                  style={{ height: 36, padding: '0 12px', fontSize: 12.5, border: '1px solid #cbd5e1' }}
-                  onClick={onOpenPackages}
-                >
-                  Ollama Kur
-                </button>
-              )}
             </div>
+
+            {!telemetry?.llm_ready && (
+              <button
+                type="button"
+                className="btn-white-pill"
+                style={{ height: 32, fontSize: 12, border: '1px solid #cbd5e1' }}
+                onClick={onOpenPackages}
+              >
+                Paket Merkezi&apos;nden Ollama Kur
+              </button>
+            )}
           </div>
 
           {/* Görünüm ve Güç */}
@@ -300,7 +438,6 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
             <div className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
               GÖRÜNÜM VE GÜÇ
             </div>
-
             <div className="settings-row">
               <span style={{ fontSize: 13.5, fontWeight: 600 }}>Liquid Glass efektleri</span>
               <button
@@ -313,14 +450,9 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 <span className="toggle-thumb" />
               </button>
             </div>
-
             <div className="settings-row-divider" />
-
             <div className="settings-row">
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Düşük güç modu</div>
-                <div style={{ fontSize: 12, color: '#64748b' }}>Saydamlığı ve bulanıklığı kapatır</div>
-              </div>
+              <span style={{ fontSize: 13.5, fontWeight: 600 }}>Düşük güç modu</span>
               <button
                 type="button"
                 className={`toggle-switch ${powerSave ? 'is-on' : ''}`}
@@ -334,101 +466,225 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
           </div>
         </div>
 
-        {/* Right Column: Real Live Agent Audit Log */}
+        {/* Right Column: Live Audit Log | Undoable OS Snapshots | Background Jobs */}
         <div className="settings-col">
-          <h1 className="settings-h1">Ajan Denetim Günlüğü</h1>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className={`audit-filter-btn ${rightTab === 'audit' ? 'is-active' : ''}`}
+                onClick={() => setRightTab('audit')}
+              >
+                Denetim Günlüğü ({auditEvents.length})
+              </button>
+              <button
+                type="button"
+                className={`audit-filter-btn ${rightTab === 'snapshots' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setRightTab('snapshots');
+                  void loadAuxData();
+                }}
+              >
+                Geri Al / Snapshot ({snapshots.length})
+              </button>
+              <button
+                type="button"
+                className={`audit-filter-btn ${rightTab === 'jobs' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setRightTab('jobs');
+                  void loadAuxData();
+                }}
+              >
+                Görevler ({jobs.length})
+              </button>
+            </div>
+          </div>
 
           <div className="audit-white-panel">
-            <div className="audit-toolbar">
-              <div className="audit-search-wrap">
-                <IconSearch size={15} />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Canlı günlükte ara..."
-                  aria-label="Denetim günlüğünde ara"
-                />
-              </div>
-
-              <button
-                type="button"
-                className={`audit-filter-btn ${filter === 'all' ? 'is-active' : ''}`}
-                onClick={() => setFilter('all')}
-              >
-                Tümü ({auditEvents.length})
-              </button>
-              <button
-                type="button"
-                className={`audit-filter-btn ${filter === 'tier2' ? 'is-active' : ''}`}
-                onClick={() => setFilter('tier2')}
-              >
-                Tier 2
-              </button>
-              <button
-                type="button"
-                className={`audit-filter-btn ${filter === 'denied' ? 'is-active' : ''}`}
-                onClick={() => setFilter('denied')}
-              >
-                Reddedilen
-              </button>
-            </div>
-
-            <div style={{ flex: 1, overflowY: 'auto' }}>
-              {filteredLogs.length === 0 ? (
-                <div className="audit-empty-state">
-                  Bu oturumda henüz ajan denetim kaydı yok. Ajan bir araç çalıştırdığında kayıtlar
-                  burada canlı olarak görünür.
+            {rightTab === 'audit' && (
+              <>
+                <div className="audit-toolbar">
+                  <div className="audit-search-wrap">
+                    <IconSearch size={15} />
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Canlı günlükte ara..."
+                      aria-label="Denetim günlüğünde ara"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className={`audit-filter-btn ${filter === 'all' ? 'is-active' : ''}`}
+                    onClick={() => setFilter('all')}
+                  >
+                    Tümü
+                  </button>
+                  <button
+                    type="button"
+                    className={`audit-filter-btn ${filter === 'tier2' ? 'is-active' : ''}`}
+                    onClick={() => setFilter('tier2')}
+                  >
+                    Tier 2
+                  </button>
+                  <button
+                    type="button"
+                    className={`audit-filter-btn ${filter === 'denied' ? 'is-active' : ''}`}
+                    onClick={() => setFilter('denied')}
+                  >
+                    Reddedilen
+                  </button>
                 </div>
-              ) : (
-                <table className="audit-table">
-                  <thead>
-                    <tr>
-                      <th>ZAMAN</th>
-                      <th>ARAÇ</th>
-                      <th>HEDEF</th>
-                      <th>TIER</th>
-                      <th>KARAR</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredLogs.map((row, idx) => (
-                      <tr key={`${row.timestamp}-${row.action}-${idx}`}>
-                        <td style={{ color: '#334155', whiteSpace: 'nowrap' }}>
-                          {formatAuditTime(row.timestamp)}
-                        </td>
-                        <td className="mono" style={{ fontWeight: 500 }}>
-                          {row.action}
-                        </td>
-                        <td className="mono" style={{ color: '#334155' }}>
-                          {row.target}
-                        </td>
-                        <td>
-                          <span className={`tier-tag t${row.tier}`}>T{row.tier}</span>
-                        </td>
-                        <td>
-                          <span className="audit-sig">{row.decision}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
 
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                fontSize: 12.5,
-                color: '#475569',
-                paddingTop: 6,
-              }}
-            >
-              <IconLock size={13} />
-              <span>Politika motoru (aios-policy) tüm Tier 0/1/2 araç çağrılarını gerçek zamanlı kaydeder.</span>
-            </div>
+                <div style={{ flex: 1, overflowY: 'auto' }}>
+                  {filteredLogs.length === 0 ? (
+                    <div className="audit-empty-state">
+                      Bu oturumda henüz ajan denetim kaydı yok.
+                    </div>
+                  ) : (
+                    <table className="audit-table">
+                      <thead>
+                        <tr>
+                          <th>ZAMAN</th>
+                          <th>ARAÇ</th>
+                          <th>HEDEF</th>
+                          <th>TIER</th>
+                          <th>KARAR</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredLogs.map((row, idx) => (
+                          <tr key={`${row.timestamp}-${row.action}-${idx}`}>
+                            <td style={{ color: '#334155', whiteSpace: 'nowrap' }}>{formatTime(row.timestamp)}</td>
+                            <td className="mono" style={{ fontWeight: 500 }}>{row.action}</td>
+                            <td className="mono" style={{ color: '#334155' }}>{row.target}</td>
+                            <td><span className={`tier-tag t${row.tier}`}>T{row.tier}</span></td>
+                            <td><span className="audit-sig">{row.decision}</span></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#475569', paddingTop: 6 }}>
+                  <IconLock size={13} />
+                  <span>Politika motoru (aios-policy) tüm Tier 0/1/2 araç çağrılarını gerçek zamanlı kaydeder.</span>
+                </div>
+              </>
+            )}
+
+            {rightTab === 'snapshots' && (
+              <>
+                <form style={{ display: 'flex', gap: 8 }} onSubmit={(e) => void handleCreateSnapshot(e)}>
+                  <input
+                    type="text"
+                    className="settings-input mono"
+                    value={snapTarget}
+                    onChange={(e) => setSnapTarget(e.target.value)}
+                    placeholder="Yedeklenecek klasör veya dosya yolu..."
+                  />
+                  <button
+                    type="submit"
+                    className="btn-dark-pill"
+                    style={{ height: 36, padding: '0 16px', fontSize: 12.5, flexShrink: 0 }}
+                    disabled={snapBusy || connectionMode !== 'live'}
+                  >
+                    {snapBusy ? '...' : 'Snapshot Al'}
+                  </button>
+                </form>
+
+                <div style={{ flex: 1, overflowY: 'auto' }}>
+                  {snapshots.length === 0 ? (
+                    <div className="audit-empty-state">
+                      Henüz anlık görüntü (snapshot) yok. Silme işlemlerinden önce otomatik alınır
+                      veya yukarıdan manuel oluşturabilirsiniz.
+                    </div>
+                  ) : (
+                    <table className="audit-table">
+                      <thead>
+                        <tr>
+                          <th>ZAMAN</th>
+                          <th>ETİKET</th>
+                          <th>HEDEF</th>
+                          <th>BOYUT</th>
+                          <th>İŞLEM</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {snapshots.map((snap) => (
+                          <tr key={snap.id}>
+                            <td style={{ whiteSpace: 'nowrap' }}>{formatTime(snap.created_at)}</td>
+                            <td><span className="pkg-method-chip">{snap.label}</span></td>
+                            <td className="mono" style={{ fontSize: 12 }}>{snap.target}</td>
+                            <td style={{ whiteSpace: 'nowrap' }}>{formatBytes(snap.size_bytes)}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="audit-filter-btn"
+                                style={{ height: 28, padding: '0 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                disabled={snapBusy}
+                                onClick={() => void handleRestoreSnapshot(snap.id)}
+                              >
+                                <IconUndo size={12} /> Geri Yükle
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </>
+            )}
+
+            {rightTab === 'jobs' && (
+              <div style={{ flex: 1, overflowY: 'auto' }}>
+                {jobs.length === 0 ? (
+                  <div className="audit-empty-state">
+                    Bu oturumda çalışan veya tamamlanan arka plan görevi yok.
+                  </div>
+                ) : (
+                  <table className="audit-table">
+                    <thead>
+                      <tr>
+                        <th>BAŞLANGIÇ</th>
+                        <th>GÖREV</th>
+                        <th>DURUM</th>
+                        <th>ÖZET</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {jobs.map((job) => (
+                        <tr key={job.id}>
+                          <td style={{ whiteSpace: 'nowrap' }}>{formatTime(job.started_at)}</td>
+                          <td style={{ fontWeight: 600 }}>{job.title}</td>
+                          <td>
+                            <span
+                              className={`pkg-status-pill ${
+                                job.status === 'completed'
+                                  ? 'is-installed'
+                                  : job.status === 'running'
+                                    ? 'is-simulated'
+                                    : 'is-failed'
+                              }`}
+                            >
+                              {job.status === 'running'
+                                ? 'ÇALIŞIYOR'
+                                : job.status === 'completed'
+                                  ? 'TAMAMLANDI'
+                                  : 'HATA'}
+                            </span>
+                          </td>
+                          <td style={{ fontSize: 12, color: '#475569' }}>{job.summary ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </section>

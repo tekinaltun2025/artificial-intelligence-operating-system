@@ -16,6 +16,7 @@ interface TopBarProps {
   wakeWordEnabled: boolean;
   wifiEnabled: boolean | null;
   bluetoothConnected: boolean | null;
+  activeJobs?: number;
   connectionMode: ConnectionMode;
   quickControlOpen: boolean;
   settingsOpen: boolean;
@@ -23,6 +24,7 @@ interface TopBarProps {
   onGoHome: () => void;
   onToggleQuickControl: () => void;
   onToggleSettings: () => void;
+  onOpenJobs?: () => void;
   onLock: () => void;
 }
 
@@ -32,6 +34,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   wakeWordEnabled,
   wifiEnabled,
   bluetoothConnected,
+  activeJobs = 0,
   connectionMode,
   quickControlOpen,
   settingsOpen,
@@ -39,6 +42,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onGoHome,
   onToggleQuickControl,
   onToggleSettings,
+  onOpenJobs,
   onLock,
 }) => {
   if (minimal) {
@@ -93,6 +97,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className={`live-dot ${connectionMode === 'live' ? 'emerald' : 'amber'}`} />
           <span>{connectionMode === 'live' ? (wakeWordEnabled ? 'Wake-Word Aktif' : 'Ses Hazır') : 'Servis Bağlanıyor'}</span>
         </span>
+        {activeJobs > 0 && (
+          <>
+            <span className="topbar-sep" />
+            <button
+              type="button"
+              className="topbar-item"
+              onClick={onOpenJobs ?? onToggleSettings}
+              title="Arka Plan Görevleri"
+            >
+              <span className="pkg-spinner" style={{ width: 11, height: 11 }} />
+              <span>{activeJobs} görev</span>
+            </button>
+          </>
+        )}
       </div>
 
       <div className="lg-surface lg-pill topbar-pill right-pill">

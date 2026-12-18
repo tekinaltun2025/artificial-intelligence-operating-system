@@ -86,6 +86,8 @@ export interface AgentConfig {
   local_llm_url: string;
   cloud_llm_url?: string | null;
   wake_word_enabled: boolean;
+  local_llm_model?: string;
+  cloud_api_key?: string | null;
 }
 
 export interface McpToolDef {
@@ -103,6 +105,70 @@ export interface SystemTelemetry {
   llm_ready: boolean;
   voice_models_ready: boolean;
   mcp_tools?: McpToolDef[];
+  tpm2_present?: boolean;
+  biometric_available?: boolean;
+  active_jobs?: number;
+}
+
+export interface WifiNetwork {
+  ssid: string;
+  signal: number;
+  security: string;
+  in_use: boolean;
+}
+
+export interface WifiScanResult {
+  ok: boolean;
+  available: boolean;
+  networks: WifiNetwork[];
+  error?: string;
+}
+
+export interface WifiConnectResult {
+  ok: boolean;
+  ssid: string;
+  summary: string;
+}
+
+export interface SnapshotInfo {
+  id: string;
+  label: string;
+  target: string;
+  backend: string;
+  created_at: string;
+  size_bytes: number;
+}
+
+export interface BackgroundJob {
+  id: string;
+  kind: string;
+  title: string;
+  status: 'running' | 'completed' | 'failed' | string;
+  started_at: string;
+  finished_at?: string | null;
+  summary?: string | null;
+}
+
+export interface MemoryStats {
+  document_count: number;
+  watched_dirs: string[];
+}
+
+export interface ScreenAnalysisResult {
+  ok: boolean;
+  image_path: string;
+  size_bytes?: number;
+  used_vision_llm: boolean;
+  analysis?: string;
+  summary: string;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  endpoint: string;
+  latency_ms: number;
+  status_code?: number;
+  message: string;
 }
 
 export interface VoiceModelStatus {
@@ -179,8 +245,17 @@ export type IpcRequestMethod =
   | 'agent.get_catalog'
   | 'agent.install_catalog'
   | 'agent.fetch_voice_models'
+  | 'agent.wifi_scan'
+  | 'agent.wifi_connect'
+  | 'agent.list_snapshots'
+  | 'agent.create_snapshot'
+  | 'agent.restore_snapshot'
+  | 'agent.analyze_screen'
+  | 'agent.test_llm'
+  | 'agent.list_jobs'
   | 'memory.index'
   | 'memory.search'
+  | 'memory.stats'
   | 'surface.command';
 
 export type IpcNotificationMethod =

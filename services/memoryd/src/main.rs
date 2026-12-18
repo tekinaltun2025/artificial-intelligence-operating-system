@@ -29,11 +29,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteFtsMemoryStore::open(&db_path)?;
     let daemon = Arc::new(MemoryDaemon::with_index(Box::new(store)));
 
-    let mut _watcher: Option<MemoryWatcher> = None;
-    if let Ok(watch_dir) = std::env::var("AIOS_WATCH_DIR") {
-        let trimmed = watch_dir.trim();
-        if !trimmed.is_empty() {
+    let mut _watchers: Vec<MemoryWatcher> = Vec::new();
+    if let Ok(watch_dirs_raw) = std::env::var("AIOS_WATCH_DIR") {
+        for raw_entry in watch_dirs_raw.split(':') {
+            let trimmed = raw_entry.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
             let watch_path = Path::new(trimmed);
+            if !watch_path.exists() {
+                let _ = std::fs::create_dir_all(watch_path);
+            }
+            if !watch_path.is_dir() {
+                continue;
+            }
             match daemon.index_directory(watch_path).await {
                 Ok(indexed) => {
                     info!(dir = %trimmed, indexed, "indexed startup watch directory");
@@ -46,7 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             match MemoryWatcher::start(Arc::clone(&daemon), watch_path.to_path_buf()) {
                 Ok(watcher) => {
                     info!(dir = %trimmed, "live inotify watcher active");
-                    _watcher = Some(watcher);
+                    _watchers.push(watcher);
                 }
                 Err(err) => {
                     warn!(dir = %trimmed, error = %err, "failed to start live inotify watcher");
@@ -78,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = std::fs::remove_file(&socket_path);
     }
 
-    drop(_watcher);
+    drop(_watchers);
 
     Ok(())
 }

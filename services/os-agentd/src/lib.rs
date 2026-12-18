@@ -1,6 +1,7 @@
 //! Core OS Agent daemon library: deterministic intent routing, policy enforcement,
 //! system tool bridge, and JSON-RPC 2.0 UDS server.
 
+pub mod advanced;
 pub mod catalog;
 pub mod dbus_bridge;
 pub mod llm;
@@ -349,6 +350,18 @@ pub struct RuntimeConfig {
     #[serde(default)]
     pub cloud_llm_url: Option<String>,
     pub wake_word_enabled: bool,
+    #[serde(default = "default_local_llm_model")]
+    pub local_llm_model: String,
+    #[serde(default)]
+    pub cloud_api_key: Option<String>,
+}
+
+fn default_local_llm_model() -> String {
+    std::env::var("AIOS_LOCAL_LLM_MODEL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "local-q4".to_string())
 }
 
 impl Default for RuntimeConfig {
@@ -358,6 +371,8 @@ impl Default for RuntimeConfig {
             local_llm_url: DEFAULT_LOCAL_LLM_URL.to_string(),
             cloud_llm_url: None,
             wake_word_enabled: true,
+            local_llm_model: default_local_llm_model(),
+            cloud_api_key: None,
         }
     }
 }
@@ -388,11 +403,17 @@ impl RuntimeConfig {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let cloud_api_key = std::env::var("AIOS_CLOUD_API_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         Self {
             air_gapped_mode,
             local_llm_url,
             cloud_llm_url,
             wake_word_enabled: true,
+            local_llm_model: default_local_llm_model(),
+            cloud_api_key,
         }
     }
 
@@ -417,7 +438,13 @@ impl RuntimeConfig {
         }
         let body = serde_json::to_string_pretty(self)
             .map_err(|e| format!("failed to serialize RuntimeConfig: {e}"))?;
-        std::fs::write(path, body).map_err(|e| format!("failed to write config file: {e}"))
+        std::fs::write(path, body).map_err(|e| format!("failed to write config file: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
     }
 }
 
@@ -432,6 +459,12 @@ pub struct AgentTelemetry {
     pub llm_ready: bool,
     pub voice_models_ready: bool,
     pub mcp_tools: Vec<mcp::McpToolDef>,
+    #[serde(default)]
+    pub tpm2_present: bool,
+    #[serde(default)]
+    pub biometric_available: bool,
+    #[serde(default)]
+    pub active_jobs: usize,
 }
 
 /// Core OS Agent daemon combining `PolicyEngine`, `OsToolBridge`, optional `memoryd` UDS IPC,
@@ -446,6 +479,7 @@ pub struct AgentDaemon {
     config: RwLock<RuntimeConfig>,
     config_path: PathBuf,
     mcp: mcp::McpRegistry,
+    jobs: Arc<advanced::JobTracker>,
 }
 
 impl AgentDaemon {
@@ -465,6 +499,7 @@ impl AgentDaemon {
             config: RwLock::new(config),
             config_path,
             mcp: mcp::McpRegistry::new(),
+            jobs: Arc::new(advanced::JobTracker::new()),
         }
     }
 
@@ -515,8 +550,10 @@ impl AgentDaemon {
     pub fn set_config(&self, next: RuntimeConfig) -> Result<RuntimeConfig, String> {
         let prev = self.get_config();
         next.save_to_path(&self.config_path)?;
-        let endpoints_changed =
-            prev.local_llm_url != next.local_llm_url || prev.cloud_llm_url != next.cloud_llm_url;
+        let endpoints_changed = prev.local_llm_url != next.local_llm_url
+            || prev.cloud_llm_url != next.cloud_llm_url
+            || prev.local_llm_model != next.local_llm_model
+            || prev.cloud_api_key != next.cloud_api_key;
 
         {
             let mut router_guard = self.llm_router.write().expect("llm_router RwLock poisoned");
@@ -526,6 +563,14 @@ impl AgentDaemon {
             if endpoints_changed || router_guard.is_none() {
                 let mut router_cfg = llm::HybridRouterConfig::from_env();
                 router_cfg.air_gapped_mode = next.air_gapped_mode;
+                if !next.local_llm_model.trim().is_empty() {
+                    router_cfg.local_model = next.local_llm_model.trim().to_string();
+                }
+                if let Some(ref key) = next.cloud_api_key
+                    && !key.trim().is_empty()
+                {
+                    router_cfg.cloud_api_key = Some(key.trim().to_string());
+                }
                 router_cfg.local_endpoint = if next.local_llm_url.trim().is_empty() {
                     None
                 } else {
@@ -596,6 +641,29 @@ impl AgentDaemon {
                 merged.wake_word_enabled = b;
                 recognized = true;
             }
+            if let Some(v) = obj.get("local_llm_model") {
+                let s = v
+                    .as_str()
+                    .ok_or_else(|| (-32602, "Invalid `local_llm_model` string".to_string()))?;
+                merged.local_llm_model = s.trim().to_string();
+                recognized = true;
+            }
+            if let Some(v) = obj.get("cloud_api_key") {
+                if v.is_null() {
+                    merged.cloud_api_key = None;
+                } else {
+                    let s = v.as_str().ok_or_else(|| {
+                        (-32602, "Invalid `cloud_api_key` string or null".to_string())
+                    })?;
+                    let trimmed = s.trim();
+                    merged.cloud_api_key = if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_string())
+                    };
+                }
+                recognized = true;
+            }
 
             if !recognized {
                 return Err((
@@ -631,6 +699,8 @@ impl AgentDaemon {
             .is_some_and(|r| r.is_ready());
         let voice_models_ready = check_voice_models_ready();
         let mcp_tools = self.mcp.list_tools().to_vec();
+        let (tpm2_present, biometric_available) = advanced::probe_hardware_security();
+        let active_jobs = self.jobs.active_count();
 
         AgentTelemetry {
             battery_percent,
@@ -641,6 +711,9 @@ impl AgentDaemon {
             llm_ready,
             voice_models_ready,
             mcp_tools,
+            tpm2_present,
+            biometric_available,
+            active_jobs,
         }
     }
 
@@ -1264,6 +1337,15 @@ impl AgentDaemon {
             };
         }
 
+        if Path::new(&target).exists() {
+            let snap_policy = Arc::clone(&self.policy);
+            let snap_target = target.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                advanced::create_snapshot_blocking(&snap_policy, "pre-delete", &snap_target)
+            })
+            .await;
+        }
+
         let (status, detail, text) = match self.tools.delete_file(&target).await {
             Ok(msg) => ("ok", msg, format!("{target} dosyası silindi.")),
             Err(err) => ("error", err, "Dosya silme işlemi başarısız oldu.".to_string()),
@@ -1818,19 +1900,40 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
             match serde_json::from_value::<catalog::CatalogInstallRequest>(req.params) {
                 Ok(install_req) => {
                     let policy = Arc::clone(&daemon.policy);
+                    let jobs = Arc::clone(&daemon.jobs);
+                    let job_title = format!(
+                        "{} paket {}",
+                        install_req.packages.len(),
+                        if install_req.dry_run {
+                            "doğrulanıyor"
+                        } else {
+                            "kuruluyor"
+                        }
+                    );
+                    let job_id = jobs.start_job("pkg_install", job_title);
                     match tokio::task::spawn_blocking(move || {
                         catalog::install_packages(&policy, &install_req)
                     })
                     .await
                     {
-                        Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
-                        Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
-                        Err(e) => JsonRpcResponse::err(
-                            req.id,
-                            -32603,
-                            format!("Catalog install task failed: {e}"),
-                            None,
-                        ),
+                        Ok(Ok(v)) => {
+                            let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+                            let summary = v
+                                .get("summary")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("Tamamlandı");
+                            jobs.finish_job(&job_id, ok, summary);
+                            JsonRpcResponse::ok(req.id, v)
+                        }
+                        Ok(Err((code, msg))) => {
+                            jobs.finish_job(&job_id, false, &msg);
+                            JsonRpcResponse::err(req.id, code, msg, None)
+                        }
+                        Err(e) => {
+                            let msg = format!("Catalog install task failed: {e}");
+                            jobs.finish_job(&job_id, false, &msg);
+                            JsonRpcResponse::err(req.id, -32603, msg, None)
+                        }
                     }
                 }
                 Err(e) => {
@@ -1839,16 +1942,150 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
             }
         }
         "agent.fetch_voice_models" => {
+            let job_id = daemon
+                .jobs
+                .start_job("voice_models", "Whisper + Piper ses modelleri indiriliyor");
             match tokio::task::spawn_blocking(fetch_voice_models_blocking).await {
+                Ok(Ok(v)) => {
+                    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+                    let summary = v
+                        .get("summary")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("Tamamlandı");
+                    daemon.jobs.finish_job(&job_id, ok, summary);
+                    JsonRpcResponse::ok(req.id, v)
+                }
+                Ok(Err((code, msg))) => {
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, code, msg, None)
+                }
+                Err(e) => {
+                    let msg = format!("Voice model download task failed: {e}");
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, -32603, msg, None)
+                }
+            }
+        }
+        "agent.wifi_scan" => match tokio::task::spawn_blocking(advanced::wifi_scan_blocking).await {
+            Ok(v) => JsonRpcResponse::ok(req.id, v),
+            Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Wi-Fi tarama hatası: {e}"), None),
+        },
+        "agent.wifi_connect" => {
+            let ssid = req
+                .params
+                .get("ssid")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let password = req
+                .params
+                .get("password")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let policy = Arc::clone(&daemon.policy);
+            match tokio::task::spawn_blocking(move || {
+                advanced::wifi_connect_blocking(&policy, &ssid, password.as_deref())
+            })
+            .await
+            {
                 Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
                 Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
-                Err(e) => JsonRpcResponse::err(
-                    req.id,
-                    -32603,
-                    format!("Voice model download task failed: {e}"),
-                    None,
-                ),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Wi-Fi bağlantı hatası: {e}"), None),
             }
+        }
+        "agent.list_snapshots" => {
+            match tokio::task::spawn_blocking(advanced::list_snapshots_blocking).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Snapshot listesi hatası: {e}"), None),
+            }
+        }
+        "agent.create_snapshot" => {
+            let label = req
+                .params
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("manuel-yedek")
+                .to_string();
+            let target = req
+                .params
+                .get("target")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let policy = Arc::clone(&daemon.policy);
+            let job_id = daemon
+                .jobs
+                .start_job("snapshot", format!("Anlık görüntü: {target}"));
+            match tokio::task::spawn_blocking(move || {
+                advanced::create_snapshot_blocking(&policy, &label, &target)
+            })
+            .await
+            {
+                Ok(Ok(v)) => {
+                    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+                    let summary = v.get("summary").and_then(|s| s.as_str()).unwrap_or("Tamamlandı");
+                    daemon.jobs.finish_job(&job_id, ok, summary);
+                    JsonRpcResponse::ok(req.id, v)
+                }
+                Ok(Err((code, msg))) => {
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, code, msg, None)
+                }
+                Err(e) => {
+                    let msg = format!("Snapshot oluşturma hatası: {e}");
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, -32603, msg, None)
+                }
+            }
+        }
+        "agent.restore_snapshot" => {
+            let snap_id = req
+                .params
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let policy = Arc::clone(&daemon.policy);
+            match tokio::task::spawn_blocking(move || {
+                advanced::restore_snapshot_blocking(&policy, &snap_id)
+            })
+            .await
+            {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Snapshot geri yükleme hatası: {e}"), None),
+            }
+        }
+        "agent.analyze_screen" => {
+            let prompt = req
+                .params
+                .get("prompt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let cfg = daemon.get_config();
+            let job_id = daemon.jobs.start_job("vision", "Ekran bağlamı analiz ediliyor");
+            match advanced::analyze_screen(&daemon.policy, &cfg, &prompt).await {
+                Ok(v) => {
+                    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+                    let summary = v.get("summary").and_then(|s| s.as_str()).unwrap_or("Tamamlandı");
+                    daemon.jobs.finish_job(&job_id, ok, summary);
+                    JsonRpcResponse::ok(req.id, v)
+                }
+                Err((code, msg)) => {
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, code, msg, None)
+                }
+            }
+        }
+        "agent.test_llm" => {
+            let cfg = daemon.get_config();
+            let res = advanced::test_llm_endpoint(&cfg).await;
+            JsonRpcResponse::ok(req.id, res)
+        }
+        "agent.list_jobs" => {
+            let jobs = daemon.jobs.list();
+            JsonRpcResponse::ok(req.id, serde_json::json!({ "jobs": jobs }))
         }
         other => JsonRpcResponse::err(req.id, -32601, format!("Method not found: {other}"), None),
     }
@@ -2771,6 +3008,7 @@ mod tests {
             local_llm_url: "http://127.0.0.1:11434".to_string(),
             cloud_llm_url: Some("https://cloud.example/v1".to_string()),
             wake_word_enabled: false,
+            ..RuntimeConfig::default()
         };
         let set_resp = uds_rpc_call(
             &sock,

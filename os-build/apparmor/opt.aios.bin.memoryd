@@ -9,14 +9,28 @@ profile opt.aios.bin.memoryd /opt/aios/bin/memoryd flags=(attach_disconnected) {
 
   # Sensitive credential and host secret denials
   deny /**/.ssh/** rwklmx,
+  deny /**/.gnupg/** rwklmx,
+  deny /**/.aws/** rwklmx,
   deny /**/.env rwklmx,
   deny /**/.env.* rwklmx,
+  deny /**/keyrings/** rwklmx,
   deny /etc/shadow rwklmx,
   deny /etc/gshadow rwklmx,
 
-  # Executable and AIOS runtime assets
+  # Executable, PDF extractor, and AIOS runtime assets
   /opt/aios/bin/memoryd mr,
   /opt/aios/** r,
+  /usr/bin/pdftotext rix,
+
+  # Watched user document directories (read-only semantic indexing)
+  owner @{HOME}/Documents/ r,
+  owner @{HOME}/Documents/** r,
+  owner @{HOME}/Downloads/ r,
+  owner @{HOME}/Downloads/** r,
+  owner @{HOME}/Notes/ r,
+  owner @{HOME}/Notes/** r,
+  owner @{HOME}/Projects/ r,
+  owner @{HOME}/Projects/** r,
 
   # Runtime sockets, temporary files, and semantic SQLite store
   owner /run/user/*/aios/ rw,

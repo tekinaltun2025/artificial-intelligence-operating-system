@@ -6,6 +6,7 @@ import {
   IconFileText,
   IconGrid,
   IconLock,
+  IconScan,
   IconSearch,
   IconSettings,
   IconShieldAlert,
@@ -81,6 +82,7 @@ export const App: React.FC = () => {
   const [quickControlOpen, setQuickControlOpen] = useState(false);
   const [packagePickerOpen, setPackagePickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'audit' | 'snapshots' | 'jobs'>('audit');
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [clockText, setClockText] = useState(() => formatClock(new Date()));
@@ -277,6 +279,32 @@ export const App: React.FC = () => {
     [ipc, openTier2Approval],
   );
 
+  const handleAnalyzeScreen = useCallback(
+    async (prompt = '') => {
+      setPaletteOpen(false);
+      setStatusNotice('Ekran bağlamı yakalanıyor (grim + Vision LLM)...');
+      try {
+        const res = await ipc.analyzeScreen(prompt);
+        setCards([
+          {
+            id: `vision-${Date.now()}`,
+            type: 'summary',
+            title: res.used_vision_llm ? 'Görsel Ekran Analizi (Vision LLM)' : 'Ekran Görüntüsü Yakalandı',
+            subtitle: res.image_path || 'grim',
+            status: res.ok ? 'ready' : 'error',
+            body: res.summary,
+          },
+        ]);
+        setStatusNotice(res.ok ? 'Ekran bağlamı analiz edildi.' : res.summary);
+      } catch (err) {
+        setStatusNotice(
+          `Ekran analizi başarısız: ${err instanceof Error ? err.message : 'hata'}`,
+        );
+      }
+    },
+    [ipc],
+  );
+
   const executeTurn = useCallback(
     async (utterance: string, silentMode: boolean) => {
       const trimmed = utterance.trim();
@@ -303,6 +331,12 @@ export const App: React.FC = () => {
       if (lower === '/lock' || lower === '/kilitle') {
         setPaletteQuery('');
         await handleLockScreen();
+        return;
+      }
+      if (lower === '/ekran' || lower === '/screen' || lower.startsWith('/ekran ')) {
+        const prompt = trimmed.replace(/^\/(ekran|screen)\s*/i, '').trim();
+        setPaletteQuery('');
+        await handleAnalyzeScreen(prompt);
         return;
       }
       if (lower.startsWith('/search ') || lower.startsWith('/ara ')) {
@@ -342,7 +376,7 @@ export const App: React.FC = () => {
         setVoiceState('idle');
       }
     },
-    [applyAgentResponse, closeAllOverlays, handleLockScreen, ipc, launchNativeApp],
+    [applyAgentResponse, closeAllOverlays, handleAnalyzeScreen, handleLockScreen, ipc, launchNativeApp],
   );
 
   const handlePttStart = useCallback(() => {
@@ -542,6 +576,7 @@ export const App: React.FC = () => {
           wakeWordEnabled={wakeWordEnabled}
           wifiEnabled={wifiEnabled}
           bluetoothConnected={bluetoothConnected}
+          activeJobs={telemetry?.active_jobs ?? 0}
           connectionMode={connectionMode}
           quickControlOpen={quickControlOpen}
           settingsOpen={settingsOpen}
@@ -554,7 +589,14 @@ export const App: React.FC = () => {
           onToggleSettings={() => {
             setQuickControlOpen(false);
             setPaletteOpen(false);
+            setSettingsTab('audit');
             setSettingsOpen((p) => !p);
+          }}
+          onOpenJobs={() => {
+            setQuickControlOpen(false);
+            setPaletteOpen(false);
+            setSettingsTab('jobs');
+            setSettingsOpen(true);
           }}
           onLock={() => void handleLockScreen()}
         />
@@ -571,10 +613,12 @@ export const App: React.FC = () => {
       {/* Main Stage */}
       {packagePickerOpen ? null : settingsOpen ? (
         <SettingsAuditView
+          key={settingsTab}
           ipc={ipc}
           connectionMode={connectionMode}
           telemetry={telemetry}
           auditEvents={auditEvents}
+          initialTab={settingsTab}
           powerSave={manualPowerSave}
           liquidGlassEnabled={liquidGlassEnabled}
           onTogglePowerSave={setManualPowerSave}
@@ -769,6 +813,18 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="palette-row"
+                onClick={() => void handleAnalyzeScreen()}
+              >
+                <div className="palette-row-left">
+                  <IconScan size={16} />
+                  <span className="palette-row-title">Ekranı Görsel İncele (grim + Vision LLM)</span>
+                </div>
+                <span className="kbd-chip">/ekran</span>
+              </button>
+
+              <button
+                type="button"
+                className="palette-row"
                 onClick={() => {
                   closeAllOverlays();
                   setPackagePickerOpen(true);
@@ -902,7 +958,11 @@ export const App: React.FC = () => {
 
             <div className="tpm-pill">
               <IconCpu size={14} />
-              <span>os-agentd PolicyEngine · HMAC-SHA256</span>
+              <span>
+                {telemetry?.tpm2_present
+                  ? 'Donanım TPM 2.0 + PolicyEngine HMAC-SHA256'
+                  : 'os-agentd PolicyEngine · HMAC-SHA256'}
+              </span>
               <span className="live-dot emerald" />
             </div>
 
@@ -935,6 +995,7 @@ export const App: React.FC = () => {
       {/* Quick System Control Popover */}
       <QuickControlPopover
         open={quickControlOpen}
+        ipc={ipc}
         telemetry={telemetry}
         connectionMode={connectionMode}
         brightness={brightness}
@@ -946,6 +1007,8 @@ export const App: React.FC = () => {
         onChangeVolume={setVolume}
         onCommitVolume={handleCommitVolume}
         onChangePowerSave={setManualPowerSave}
+        onRefreshTelemetry={syncTelemetry}
+        onStatusNotice={setStatusNotice}
         onReconnect={() => ipc.connect()}
         onClose={() => setQuickControlOpen(false)}
       />

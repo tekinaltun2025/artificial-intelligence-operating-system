@@ -8,8 +8,8 @@ Type=simple
 Environment=AIOS_RUN_DIR=%t/aios
 Environment=AIOS_MEMORY_SOCK=%t/aios/memory.sock
 Environment=AIOS_MEMORY_DB=%h/.local/share/aios/memory.db
-Environment=AIOS_WATCH_DIR=%h/Documents
-ExecStartPre=/bin/mkdir -p %t/aios %h/.local/share/aios %h/Documents
+Environment=AIOS_WATCH_DIR=%h/Documents:%h/Downloads:%h/Notes:%h/Projects
+ExecStartPre=/bin/mkdir -p %t/aios %h/.local/share/aios %h/Documents %h/Downloads %h/Notes %h/Projects
 ExecStart=/opt/aios/bin/memoryd
 Restart=on-failure
 RestartSec=3

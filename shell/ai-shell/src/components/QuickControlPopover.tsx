@@ -1,10 +1,12 @@
-import React from 'react';
-import type { ConnectionMode } from '../ipc/client';
-import type { SystemTelemetry } from '../types/protocol';
+import React, { useCallback, useEffect, useState } from 'react';
+import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
+import type { SystemTelemetry, WifiNetwork } from '../types/protocol';
 import {
   IconBattery,
   IconBluetooth,
+  IconCheck,
   IconCpu,
+  IconLock,
   IconSun,
   IconVolume,
   IconWifi,
@@ -12,6 +14,7 @@ import {
 
 interface QuickControlPopoverProps {
   open: boolean;
+  ipc: AiosIpcClient;
   telemetry: SystemTelemetry | null;
   connectionMode: ConnectionMode;
   brightness: number;
@@ -23,12 +26,15 @@ interface QuickControlPopoverProps {
   onChangeVolume: (v: number) => void;
   onCommitVolume: (v: number) => void;
   onChangePowerSave: (low: boolean) => void;
+  onRefreshTelemetry: () => void;
+  onStatusNotice: (msg: string) => void;
   onReconnect: () => void;
   onClose: () => void;
 }
 
 export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
   open,
+  ipc,
   telemetry,
   connectionMode,
   brightness,
@@ -40,16 +46,67 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
   onChangeVolume,
   onCommitVolume,
   onChangePowerSave,
+  onRefreshTelemetry,
+  onStatusNotice,
   onReconnect,
 }) => {
+  const [networks, setNetworks] = useState<WifiNetwork[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [selectedSsid, setSelectedSsid] = useState<string | null>(null);
+  const [wifiPassword, setWifiPassword] = useState('');
+  const [connectingSsid, setConnectingSsid] = useState<string | null>(null);
+
+  const runWifiScan = useCallback(async () => {
+    if (connectionMode !== 'live') return;
+    setScanning(true);
+    setScanError(null);
+    try {
+      const res = await ipc.scanWifi();
+      setNetworks(res.networks ?? []);
+      if (!res.ok && res.error) {
+        setScanError(res.error);
+      }
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : 'Wi-Fi taraması başarısız.');
+    } finally {
+      setScanning(false);
+    }
+  }, [connectionMode, ipc]);
+
+  useEffect(() => {
+    if (!open || connectionMode !== 'live') return;
+    void runWifiScan();
+  }, [open, connectionMode, runWifiScan]);
+
   if (!open) return null;
 
   const wifiEnabled = telemetry?.wifi_enabled ?? null;
   const btConnected = telemetry?.bluetooth_connected ?? null;
 
+  const handleConnect = async (ssid: string, password?: string) => {
+    setConnectingSsid(ssid);
+    try {
+      const res = await ipc.connectWifi(ssid, password);
+      onStatusNotice(res.summary);
+      if (res.ok) {
+        setSelectedSsid(null);
+        setWifiPassword('');
+        onRefreshTelemetry();
+        void runWifiScan();
+      }
+    } catch (err) {
+      onStatusNotice(
+        err instanceof Error ? `Wi-Fi bağlantı hatası: ${err.message}` : 'Wi-Fi bağlantısı başarısız.',
+      );
+    } finally {
+      setConnectingSsid(null);
+    }
+  };
+
   return (
     <div className="quick-popover-anchor" role="dialog" aria-label="Hızlı Sistem Denetimi">
-      <div className="lg-surface with-glint quick-popover-glass">
+      <div className="lg-surface with-glint quick-popover-glass" style={{ maxHeight: 'calc(100vh - 104px)', overflowY: 'auto' }}>
         <div
           style={{
             display: 'flex',
@@ -67,68 +124,157 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
           </span>
         </div>
 
-        {/* Network & Bluetooth (Real Telemetry) */}
+        {/* Real Wi-Fi Scanner & Connect */}
         <div className="quick-white-box">
-          <div className="quick-sec-label">BAĞLANTI</div>
-
-          <div className="quick-net-row">
-            <span className="quick-net-left">
-              <IconWifi size={15} />
-              <span>
-                Wi-Fi ·{' '}
-                {wifiEnabled === null ? 'Bilinmiyor' : wifiEnabled ? 'Açık' : 'Kapalı'}
-              </span>
-            </span>
-            <button
-              type="button"
-              className={`toggle-switch ${wifiEnabled ? 'is-on' : ''}`}
-              onClick={onToggleWifi}
-              role="switch"
-              aria-checked={Boolean(wifiEnabled)}
-              aria-label="Wi-Fi aç veya kapat"
-              disabled={connectionMode !== 'live'}
-            >
-              <span className="toggle-thumb" />
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="quick-sec-label">WI-FI AĞLARI (NMCLI)</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="audit-filter-btn"
+                style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+                onClick={() => void runWifiScan()}
+                disabled={scanning || connectionMode !== 'live'}
+              >
+                {scanning ? 'Taranıyor...' : 'Tara'}
+              </button>
+              <button
+                type="button"
+                className={`toggle-switch ${wifiEnabled ? 'is-on' : ''}`}
+                onClick={onToggleWifi}
+                role="switch"
+                aria-checked={Boolean(wifiEnabled)}
+                aria-label="Wi-Fi aç veya kapat"
+                disabled={connectionMode !== 'live'}
+              >
+                <span className="toggle-thumb" />
+              </button>
+            </div>
           </div>
 
-          <div className="quick-net-row">
+          {scanError && (
+            <div style={{ fontSize: 11.5, color: '#b91c1c', padding: '2px 4px' }}>{scanError}</div>
+          )}
+
+          {networks.length === 0 ? (
+            <div style={{ fontSize: 12, color: '#64748b', padding: '4px 6px' }}>
+              {connectionMode !== 'live'
+                ? 'Servis bağlı değil.'
+                : scanning
+                  ? 'Yakındaki Wi-Fi ağları taranıyor...'
+                  : 'Yakında ağ bulunamadı.'}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 168, overflowY: 'auto' }}>
+              {networks.slice(0, 8).map((net) => {
+                const isOpen = net.security === 'Açık';
+                const isConnecting = connectingSsid === net.ssid;
+                return (
+                  <div key={net.ssid}>
+                    <button
+                      type="button"
+                      className={`quick-net-row ${net.in_use ? 'is-active' : ''}`}
+                      style={{ width: '100%' }}
+                      disabled={isConnecting}
+                      onClick={() => {
+                        if (net.in_use) return;
+                        if (isOpen) {
+                          void handleConnect(net.ssid);
+                        } else {
+                          setSelectedSsid((prev) => (prev === net.ssid ? null : net.ssid));
+                          setWifiPassword('');
+                        }
+                      }}
+                    >
+                      <span className="quick-net-left" style={{ minWidth: 0 }}>
+                        <IconWifi size={14} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {net.ssid}
+                        </span>
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <span style={{ fontSize: 11.5, color: '#64748b' }}>%{net.signal}</span>
+                        {net.in_use ? (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11.5, fontWeight: 600, color: '#059669' }}>
+                            <IconCheck size={12} /> Bağlı
+                          </span>
+                        ) : !isOpen ? (
+                          <IconLock size={12} />
+                        ) : null}
+                      </span>
+                    </button>
+
+                    {selectedSsid === net.ssid && (
+                      <form
+                        style={{ display: 'flex', gap: 6, padding: '6px 6px 4px' }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleConnect(net.ssid, wifiPassword);
+                        }}
+                      >
+                        <input
+                          type="password"
+                          className="settings-input"
+                          style={{ height: 30, fontSize: 12 }}
+                          value={wifiPassword}
+                          onChange={(e) => setWifiPassword(e.target.value)}
+                          placeholder="Wi-Fi parolası"
+                          autoFocus
+                        />
+                        <button
+                          type="submit"
+                          className="btn-dark-pill"
+                          style={{ height: 30, padding: '0 12px', fontSize: 12 }}
+                          disabled={isConnecting}
+                        >
+                          {isConnecting ? '...' : 'Bağlan'}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="settings-row-divider" />
+          <div className="quick-net-row" style={{ padding: '4px 6px' }}>
             <span className="quick-net-left">
-              <IconBluetooth size={15} />
+              <IconBluetooth size={14} />
               <span>Bluetooth</span>
             </span>
-            <span style={{ fontSize: 12.5, color: '#475569', fontWeight: 600 }}>
+            <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
               {btConnected === null ? '—' : btConnected ? 'Bağlı' : 'Bağlı cihaz yok'}
             </span>
           </div>
         </div>
 
-        {/* Real Battery & Daemon Status */}
+        {/* Real Battery & Hardware Status */}
         <div className="quick-white-box">
-          <div className="quick-sec-label">SİSTEM DURUMU</div>
+          <div className="quick-sec-label">SİSTEM &amp; DONANIM</div>
 
-          <div className="quick-net-row">
+          <div className="quick-net-row" style={{ padding: '4px 6px' }}>
             <span className="quick-net-left">
-              <IconBattery size={15} />
+              <IconBattery size={14} />
               <span>Pil</span>
             </span>
-            <span style={{ fontSize: 12.5, color: '#0f172a', fontWeight: 600 }}>
+            <span style={{ fontSize: 12, color: '#0f172a', fontWeight: 600 }}>
               {telemetry
                 ? `%${telemetry.battery_percent} (${telemetry.battery_state})`
                 : 'Okunamadı'}
             </span>
           </div>
 
-          <div className="quick-net-row">
+          <div className="quick-net-row" style={{ padding: '4px 6px' }}>
             <span className="quick-net-left">
-              <IconCpu size={15} />
-              <span>Yerel LLM / Ses</span>
+              <IconCpu size={14} />
+              <span>LLM / Ses / TPM2</span>
             </span>
-            <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
+            <span style={{ fontSize: 11.5, color: '#475569', fontWeight: 600 }}>
               {telemetry
-                ? `${telemetry.llm_ready ? 'LLM Hazır' : 'LLM Yok'} · ${
-                    telemetry.voice_models_ready ? 'Ses Hazır' : 'Ses Yok'
-                  }`
+                ? `${telemetry.llm_ready ? 'LLM✓' : 'LLM–'} · ${
+                    telemetry.voice_models_ready ? 'Ses✓' : 'Ses–'
+                  } · ${telemetry.tpm2_present ? 'TPM2✓' : 'TPM2–'}`
                 : 'Servis bekleniyor'}
             </span>
           </div>
@@ -208,9 +354,6 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
             >
               Düşük Güç
             </button>
-          </div>
-          <div style={{ fontSize: 11.5, color: '#64748b' }}>
-            Pil %20&apos;nin altına inince düşük güç modu otomatik etkinleşir.
           </div>
         </div>
       </div>

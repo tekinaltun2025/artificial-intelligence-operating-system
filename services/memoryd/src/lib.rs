@@ -435,6 +435,11 @@ impl MemoryDaemon {
         guard.search(&query)
     }
 
+    pub async fn document_count(&self) -> usize {
+        let guard = self.index.read().await;
+        guard.len()
+    }
+
     /// Recursively walks `root`, skipping hidden/system directories and secret paths,
     /// indexing `.md`, `.txt`, `.json`, `.rs`, `.toml` (<= 512 KB) and `.pdf` (<= 10 MB via `pdftotext`).
     pub async fn index_directory(&self, root: &Path) -> Result<usize, String> {
@@ -494,6 +499,23 @@ impl MemoryDaemon {
                 let hits = self.search(query).await;
                 let hits_val: Value = serde_json::to_value(&hits).unwrap_or_else(|_| json!([]));
                 JsonRpcResponse::ok(req.id, json!({ "hits": hits_val }))
+            }
+            "memory.stats" => {
+                let count = self.document_count().await;
+                let watched_dirs: Vec<String> = std::env::var("AIOS_WATCH_DIR")
+                    .unwrap_or_default()
+                    .split(':')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .collect();
+                JsonRpcResponse::ok(
+                    req.id,
+                    json!({
+                        "document_count": count,
+                        "watched_dirs": watched_dirs,
+                    }),
+                )
             }
             other => JsonRpcResponse::err(
                 req.id,
@@ -578,7 +600,9 @@ impl MemoryDaemon {
 
 const MAX_INDEXED_FILE_BYTES: u64 = 512 * 1024;
 const MAX_INDEXED_PDF_BYTES: u64 = 10 * 1024 * 1024;
-const INDEXABLE_EXTENSIONS: &[&str] = &["md", "txt", "json", "rs", "toml", "pdf"];
+const INDEXABLE_EXTENSIONS: &[&str] = &[
+    "md", "txt", "json", "rs", "toml", "pdf", "py", "ts", "tsx", "js", "sh", "yaml", "yml",
+];
 const SKIPPED_DIR_NAMES: &[&str] = &[".git", "target", "node_modules", ".ssh"];
 
 /// Extracts UTF-8 text from a `.pdf` file using `pdftotext -enc UTF-8 <path> -`.
