@@ -343,6 +343,36 @@ export const App: React.FC = () => {
         setPaletteQuery('');
         return;
       }
+      if (lower === '/ses' || lower === '/audio' || lower === 'pavucontrol') {
+        setPaletteQuery('');
+        await launchNativeApp('pavucontrol', 'Ses Mikseri (PipeWire)');
+        return;
+      }
+      if (lower === '/ekranlar' || lower === '/displays' || lower === 'wdisplays') {
+        setPaletteQuery('');
+        await launchNativeApp('wdisplays', 'Ekran & Grafik Yerleşimi');
+        return;
+      }
+      if (lower === '/ag' || lower === '/ağ' || lower === '/vpn') {
+        setPaletteQuery('');
+        await launchNativeApp('nm-connection-editor', 'Ağ, VPN & Statik IP');
+        return;
+      }
+      if (lower === '/bluetooth' || lower === '/bt') {
+        setPaletteQuery('');
+        await launchNativeApp('blueman-manager', 'Bluetooth Yöneticisi');
+        return;
+      }
+      if (lower === '/diskler' || lower === '/disks') {
+        setPaletteQuery('');
+        await launchNativeApp('gnome-disks', 'Diskler & SMART');
+        return;
+      }
+      if (lower === '/yazici' || lower === '/yazıcı' || lower === '/printer') {
+        setPaletteQuery('');
+        await launchNativeApp('system-config-printer', 'Yazıcılar');
+        return;
+      }
       if (lower === '/kayit' || lower === '/kayıt' || lower === '/record') {
         setPaletteOpen(false);
         setPaletteQuery('');
@@ -713,6 +743,10 @@ export const App: React.FC = () => {
           onOpenPackages={() => {
             setSettingsOpen(false);
             setPackagePickerOpen(true);
+          }}
+          onLaunchApp={(appId, label) => {
+            setSettingsOpen(false);
+            void launchNativeApp(appId, label);
           }}
           onStatusNotice={setStatusNotice}
           onClose={() => setSettingsOpen(false)}
@@ -1140,6 +1174,10 @@ export const App: React.FC = () => {
         onChangeVolume={setVolume}
         onCommitVolume={handleCommitVolume}
         onChangePowerSave={setManualPowerSave}
+        onLaunchApp={(appId, label) => {
+          setQuickControlOpen(false);
+          void launchNativeApp(appId, label);
+        }}
         onRefreshTelemetry={syncTelemetry}
         onStatusNotice={setStatusNotice}
         onReconnect={() => ipc.connect()}

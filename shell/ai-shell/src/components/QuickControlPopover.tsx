@@ -34,6 +34,7 @@ interface QuickControlPopoverProps {
   onChangeVolume: (v: number) => void;
   onCommitVolume: (v: number) => void;
   onChangePowerSave: (low: boolean) => void;
+  onLaunchApp: (appId: string, label: string) => void;
   onRefreshTelemetry: () => void;
   onStatusNotice: (msg: string) => void;
   onReconnect: () => void;
@@ -56,6 +57,7 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
   onChangeVolume,
   onCommitVolume,
   onChangePowerSave,
+  onLaunchApp,
   onRefreshTelemetry,
   onStatusNotice,
   onReconnect,
@@ -582,6 +584,49 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               onClick={() => onChangePowerSave(true)}
             >
               Düşük Güç
+            </button>
+          </div>
+        </div>
+
+        {/* Direct Launchers for Detailed Graphical System Settings */}
+        <div className="quick-white-box">
+          <div className="quick-sec-label">AYRINTILI AYAR PENCERELERİ</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
+            <button
+              type="button"
+              className="audit-filter-btn"
+              style={{ height: 30, fontSize: 11.5 }}
+              disabled={connectionMode !== 'live'}
+              onClick={() => onLaunchApp('pavucontrol', 'Ses Mikseri')}
+            >
+              Ses Mikseri
+            </button>
+            <button
+              type="button"
+              className="audit-filter-btn"
+              style={{ height: 30, fontSize: 11.5 }}
+              disabled={connectionMode !== 'live'}
+              onClick={() => onLaunchApp('wdisplays', 'Ekran Düzeni')}
+            >
+              Ekran Düzeni
+            </button>
+            <button
+              type="button"
+              className="audit-filter-btn"
+              style={{ height: 30, fontSize: 11.5 }}
+              disabled={connectionMode !== 'live'}
+              onClick={() => onLaunchApp('nm-connection-editor', 'Ağ & VPN')}
+            >
+              Ağ &amp; VPN
+            </button>
+            <button
+              type="button"
+              className="audit-filter-btn"
+              style={{ height: 30, fontSize: 11.5 }}
+              disabled={connectionMode !== 'live'}
+              onClick={() => onLaunchApp('blueman-manager', 'Bluetooth')}
+            >
+              Bluetooth
             </button>
           </div>
         </div>

@@ -2571,6 +2571,64 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
                 }
             }
         }
+        "agent.hardware_info" => {
+            match tokio::task::spawn_blocking(hardware::hardware_info_blocking).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Donanım bilgisi hatası: {e}"), None),
+            }
+        }
+        "agent.set_power_profile" => {
+            let profile = req
+                .params
+                .get("profile")
+                .and_then(|v| v.as_str())
+                .unwrap_or("balanced")
+                .to_string();
+            match tokio::task::spawn_blocking(move || hardware::set_power_profile_blocking(&profile))
+                .await
+            {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Güç profili hatası: {e}"), None),
+            }
+        }
+        "agent.set_keyboard_layout" => {
+            let layout = req
+                .params
+                .get("layout")
+                .and_then(|v| v.as_str())
+                .unwrap_or("tr")
+                .to_string();
+            match tokio::task::spawn_blocking(move || hardware::set_keyboard_layout_blocking(&layout))
+                .await
+            {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Klavye düzeni hatası: {e}"), None),
+            }
+        }
+        "agent.install_drivers" => {
+            let job_id = daemon
+                .jobs
+                .start_job("drivers", "Önerilen donanım/GPU sürücüleri kuruluyor");
+            match tokio::task::spawn_blocking(hardware::install_drivers_blocking).await {
+                Ok(Ok(v)) => {
+                    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+                    let summary = v.get("summary").and_then(|s| s.as_str()).unwrap_or("Tamamlandı");
+                    daemon.jobs.finish_job(&job_id, ok, summary);
+                    JsonRpcResponse::ok(req.id, v)
+                }
+                Ok(Err((code, msg))) => {
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, code, msg, None)
+                }
+                Err(e) => {
+                    let msg = format!("Sürücü kurulumu hatası: {e}");
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, -32603, msg, None)
+                }
+            }
+        }
         other => JsonRpcResponse::err(req.id, -32601, format!("Method not found: {other}"), None),
     }
 }

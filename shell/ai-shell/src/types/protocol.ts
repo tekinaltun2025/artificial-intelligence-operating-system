@@ -422,6 +422,16 @@ export interface DiskInstallResult {
   summary: string;
 }
 
+export interface HardwareInfoResult {
+  ok: boolean;
+  gpus: string[];
+  recommended_drivers: string[];
+  power_profile: string;
+  keyboard_layout: string;
+  timezone: string;
+  available_tools: string[];
+}
+
 export type IpcRequestMethod =
   | 'voice.ptt_start'
   | 'voice.ptt_stop'
@@ -479,6 +489,10 @@ export type IpcRequestMethod =
   | 'agent.vault_delete'
   | 'agent.disk_list'
   | 'agent.disk_install'
+  | 'agent.hardware_info'
+  | 'agent.set_power_profile'
+  | 'agent.set_keyboard_layout'
+  | 'agent.install_drivers'
   | 'memory.index'
   | 'memory.search'
   | 'memory.stats'

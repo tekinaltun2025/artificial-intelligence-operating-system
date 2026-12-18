@@ -129,6 +129,14 @@ launch_app() {
     lm-studio) native_bin="lm-studio" ;;
     jan) native_bin="jan" ;;
     anything-llm) native_bin="anything-llm" ;;
+    pavucontrol|audio-settings) native_bin="pavucontrol" ;;
+    wdisplays|display-settings) native_bin="wdisplays" ;;
+    blueman-manager|bluetooth-settings) native_bin="blueman-manager" ;;
+    nm-connection-editor|network-settings) native_bin="nm-connection-editor" ;;
+    gnome-disks|disk-settings) native_bin="gnome-disks" ;;
+    baobab|disk-usage) native_bin="baobab" ;;
+    hardinfo2|hardware-info) native_bin="hardinfo2" ;;
+    system-config-printer|printer-settings) native_bin="system-config-printer" ;;
     sandbox-terminal)
       if [[ -x /opt/aios/bin/aether-sandbox.sh && -n "$target" ]]; then
         nohup foot -e /opt/aios/bin/aether-sandbox.sh "$target" -- bash >/dev/null 2>&1 &

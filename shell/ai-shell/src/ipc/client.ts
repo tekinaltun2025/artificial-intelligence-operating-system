@@ -16,6 +16,7 @@ import type {
   DiskInstallResult,
   DisplayListResult,
   FsListResult,
+  HardwareInfoResult,
   InstalledApp,
   IpcNotificationMethod,
   IpcRequestMethod,
@@ -439,7 +440,8 @@ export class AiosIpcClient {
         method === 'agent.fetch_voice_models' ||
         method === 'agent.create_snapshot' ||
         method === 'agent.restore_snapshot' ||
-        method === 'agent.disk_install'
+        method === 'agent.disk_install' ||
+        method === 'agent.install_drivers'
           ? 600_000
           : method === 'agent.analyze_screen' ||
               method === 'agent.wifi_connect' ||
@@ -781,6 +783,28 @@ export class AiosIpcClient {
     return this.call<DiskInstallResult>('agent.disk_install', params);
   }
 
+  async getHardwareInfo(): Promise<HardwareInfoResult> {
+    return this.call<HardwareInfoResult>('agent.hardware_info', {});
+  }
+
+  async setPowerProfile(profile: string): Promise<{ ok: boolean; power_profile: string; summary: string }> {
+    return this.call<{ ok: boolean; power_profile: string; summary: string }>(
+      'agent.set_power_profile',
+      { profile },
+    );
+  }
+
+  async setKeyboardLayout(layout: string): Promise<{ ok: boolean; keyboard_layout: string; summary: string }> {
+    return this.call<{ ok: boolean; keyboard_layout: string; summary: string }>(
+      'agent.set_keyboard_layout',
+      { layout },
+    );
+  }
+
+  async installDrivers(): Promise<{ ok: boolean; output?: string; summary: string }> {
+    return this.call<{ ok: boolean; output?: string; summary: string }>('agent.install_drivers', {});
+  }
+
   private setMode(next: ConnectionMode): void {
     this.mode = next;
     for (const listener of this.connectionListeners) {
@@ -1077,6 +1101,17 @@ export class AiosIpcClient {
           output: '',
           summary: 'Sistem servisi (aios-bridge) bağlı değil.',
         } satisfies DiskInstallResult;
+
+      case 'agent.hardware_info':
+        return {
+          ok: false,
+          gpus: [],
+          recommended_drivers: [],
+          power_profile: 'balanced',
+          keyboard_layout: 'tr',
+          timezone: 'Europe/Istanbul',
+          available_tools: [],
+        } satisfies HardwareInfoResult;
 
       default:
         return { ok: false, summary: 'Sistem servisi (aios-bridge) bağlı değil.' };

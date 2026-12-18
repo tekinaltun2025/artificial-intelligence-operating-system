@@ -7,6 +7,7 @@ import type {
   AmbientTriggerRule,
   BackgroundJob,
   DisplayOutput,
+  HardwareInfoResult,
   KernelStats,
   McpServerEntry,
   MemoryStats,
@@ -32,6 +33,7 @@ interface SettingsAuditViewProps {
   onConfigSaved: (cfg: AgentConfig) => void;
   onRefreshTelemetry: () => void;
   onOpenPackages: () => void;
+  onLaunchApp: (appId: string, label: string) => void;
   onStatusNotice: (msg: string) => void;
   onClose: () => void;
 }
@@ -66,6 +68,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   onConfigSaved,
   onRefreshTelemetry,
   onOpenPackages,
+  onLaunchApp,
   onStatusNotice,
   onClose,
 }) => {
@@ -97,6 +100,8 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   const [diskTpm2, setDiskTpm2] = useState(false);
   const [diskBusy, setDiskBusy] = useState(false);
   const [diskOutput, setDiskOutput] = useState<string | null>(null);
+  const [hwInfo, setHwInfo] = useState<HardwareInfoResult | null>(null);
+  const [installingDrivers, setInstallingDrivers] = useState(false);
 
   const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
@@ -118,11 +123,12 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
   const loadHardwareData = useCallback(async () => {
     try {
-      const [m, d, v, dk] = await Promise.all([
+      const [m, d, v, dk, hw] = await Promise.all([
         ipc.getSystemMetrics().catch(() => null),
         ipc.listDisplays().catch(() => null),
         ipc.listVault().catch(() => []),
         ipc.listDisks().catch(() => []),
+        ipc.getHardwareInfo().catch(() => null),
       ]);
       if (m) setMetrics(m);
       if (d) {
@@ -131,6 +137,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
       }
       setVaultEntries(v);
       setDisks(dk);
+      if (hw) setHwInfo(hw);
       setSelectedDisk((prev) => {
         if (prev && dk.some((x) => x.path === prev)) return prev;
         const firstSafe = dk.find((x) => !x.is_running_os_disk);
@@ -1034,6 +1041,174 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
             {rightTab === 'hardware' && (
               <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* 0. Detailed Ubuntu/Wayland System Settings Control Center */}
+                <div>
+                  <div className="kicker-text" style={{ marginBottom: 8 }}>
+                    AYRINTILI SİSTEM AYARLARI (GRAFİKSEL ARAÇLAR)
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+                    {[
+                      {
+                        id: 'pavucontrol',
+                        title: 'Ses Mikseri (PipeWire)',
+                        sub: 'Uygulama sesleri, HDMI/Bluetooth profilleri, giriş/çıkış',
+                      },
+                      {
+                        id: 'wdisplays',
+                        title: 'Ekran & Grafik Yerleşimi',
+                        sub: 'Çoklu monitör konumu, çözünürlük, Hz, yön ve ölçek',
+                      },
+                      {
+                        id: 'nm-connection-editor',
+                        title: 'Ağ, VPN & Statik IP',
+                        sub: 'Wi-Fi, Ethernet, WireGuard/OpenVPN, DNS, Hotspot',
+                      },
+                      {
+                        id: 'blueman-manager',
+                        title: 'Bluetooth Yöneticisi',
+                        sub: 'Eşleştirme, güvenilir cihazlar, OBEX dosya, ses profili',
+                      },
+                      {
+                        id: 'gnome-disks',
+                        title: 'Diskler & SMART Sağlık',
+                        sub: 'Bölümleme, LUKS şifreleme, bağlama ve hız testi',
+                      },
+                      {
+                        id: 'baobab',
+                        title: 'Disk Kullanım Analizi',
+                        sub: 'Klasör bazlı depolama ve büyük dosya taraması',
+                      },
+                      {
+                        id: 'hardinfo2',
+                        title: 'Donanım & Sensör Raporu',
+                        sub: 'GPU/Vulkan, CPU, PCI/USB aygıtları, ısı ve kıyaslama',
+                      },
+                      {
+                        id: 'system-config-printer',
+                        title: 'Yazıcılar (CUPS)',
+                        sub: 'USB ve yerel ağ yazıcılarını otomatik bul ve yönet',
+                      },
+                    ].map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        className="card-item"
+                        style={{
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 3,
+                        }}
+                        disabled={connectionMode !== 'live'}
+                        onClick={() => onLaunchApp(tool.id, tool.title)}
+                      >
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{tool.title}</div>
+                        <div style={{ fontSize: 11.5, color: '#64748b' }}>{tool.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 0.5 Hardware Power Profile, Keyboard Layout & GPU Drivers */}
+                <div className="card-item" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="kicker-text">GÜÇ PROFİLİ, KLAVYE &amp; GPU SÜRÜCÜLERİ</div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Donanım Güç Profili</span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {[
+                        { id: 'performance', label: 'Performans' },
+                        { id: 'balanced', label: 'Dengeli' },
+                        { id: 'power-saver', label: 'Güç Tasarrufu' },
+                      ].map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`audit-filter-btn ${hwInfo?.power_profile === p.id ? 'is-active' : ''}`}
+                          style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                          disabled={connectionMode !== 'live'}
+                          onClick={() => {
+                            void ipc.setPowerProfile(p.id).then((r) => {
+                              onStatusNotice(r.summary);
+                              void loadHardwareData();
+                            });
+                          }}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Klavye Düzeni</span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {[
+                        { id: 'tr', label: 'Türkçe (TR)' },
+                        { id: 'us', label: 'İngilizce (US)' },
+                        { id: 'de', label: 'Almanca (DE)' },
+                        { id: 'gb', label: 'UK (GB)' },
+                      ].map((k) => (
+                        <button
+                          key={k.id}
+                          type="button"
+                          className={`audit-filter-btn ${hwInfo?.keyboard_layout === k.id ? 'is-active' : ''}`}
+                          style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                          disabled={connectionMode !== 'live'}
+                          onClick={() => {
+                            void ipc.setKeyboardLayout(k.id).then((r) => {
+                              onStatusNotice(r.summary);
+                              void loadHardwareData();
+                            });
+                          }}
+                        >
+                          {k.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>Ekran Kartları (GPU) &amp; Ek Sürücüler</span>
+                      <button
+                        type="button"
+                        className="audit-filter-btn"
+                        style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                        disabled={installingDrivers || connectionMode !== 'live'}
+                        onClick={() => {
+                          setInstallingDrivers(true);
+                          onStatusNotice('ubuntu-drivers ile önerilen donanım/GPU sürücüleri kuruluyor...');
+                          void ipc
+                            .installDrivers()
+                            .then((r) => {
+                              onStatusNotice(r.summary);
+                              void loadHardwareData();
+                            })
+                            .finally(() => setInstallingDrivers(false));
+                        }}
+                      >
+                        {installingDrivers ? 'Kuruluyor...' : 'Önerilen Sürücüleri Kur'}
+                      </button>
+                    </div>
+                    {hwInfo && hwInfo.gpus.length > 0 ? (
+                      hwInfo.gpus.map((g, i) => (
+                        <div key={i} className="mono" style={{ fontSize: 11.5, color: '#334155' }}>
+                          • {g}
+                        </div>
+                      ))
+                    ) : (
+                      <div style={{ fontSize: 11.5, color: '#64748b' }}>GPU bilgisi okunuyor veya sanal makine adaptörü.</div>
+                    )}
+                    {hwInfo && hwInfo.recommended_drivers.length > 0 && (
+                      <div style={{ fontSize: 11, color: '#0369a1' }}>
+                        Bulunan ek sürücüler: {hwInfo.recommended_drivers.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 {/* 1. Live System & Local LLM Resource Monitor */}
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>

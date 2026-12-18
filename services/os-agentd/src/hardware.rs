@@ -1032,6 +1032,173 @@ pub fn disk_install_blocking(
     }))
 }
 
+// ============================================================================
+// 7. Detailed Hardware Inventory, GPU Drivers, Power Profiles & Keyboard Layout
+// ============================================================================
+
+pub fn hardware_info_blocking() -> Value {
+    let mut gpus = Vec::new();
+    if let Ok(out) = Command::new("lspci").output()
+        && out.status.success()
+    {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if line.contains("VGA compatible controller")
+                || line.contains("3D controller")
+                || line.contains("Display controller")
+            {
+                let desc = line.splitn(2, ": ").nth(1).unwrap_or(line).trim();
+                gpus.push(desc.to_string());
+            }
+        }
+    }
+
+    let mut recommended_drivers = Vec::new();
+    if let Ok(out) = Command::new("ubuntu-drivers").arg("devices").output()
+        && out.status.success()
+    {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("driver") && trimmed.contains(':') {
+                recommended_drivers.push(trimmed.to_string());
+            }
+        }
+    }
+
+    let power_profile = Command::new("powerprofilesctl")
+        .arg("get")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "balanced".to_string());
+
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let labwc_env_path = PathBuf::from(&home).join(".config/labwc/environment");
+    let keyboard_layout = std::fs::read_to_string(&labwc_env_path)
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.trim().strip_prefix("XKB_DEFAULT_LAYOUT=").map(|v| v.trim().to_string()))
+        })
+        .or_else(|| std::env::var("XKB_DEFAULT_LAYOUT").ok())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "tr".to_string());
+
+    let timezone = Command::new("timedatectl")
+        .args(["show", "-p", "Timezone", "--value"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Europe/Istanbul".to_string());
+
+    let available_tools = [
+        ("pavucontrol", "pavucontrol"),
+        ("wdisplays", "wdisplays"),
+        ("blueman-manager", "blueman-manager"),
+        ("nm-connection-editor", "nm-connection-editor"),
+        ("gnome-disks", "gnome-disks"),
+        ("baobab", "baobab"),
+        ("hardinfo2", "hardinfo2"),
+        ("system-config-printer", "system-config-printer"),
+    ]
+    .iter()
+    .filter(|(_, bin)| Path::new(&format!("/usr/bin/{bin}")).exists())
+    .map(|(id, _)| *id)
+    .collect::<Vec<_>>();
+
+    json!({
+        "ok": true,
+        "gpus": gpus,
+        "recommended_drivers": recommended_drivers,
+        "power_profile": power_profile,
+        "keyboard_layout": keyboard_layout,
+        "timezone": timezone,
+        "available_tools": available_tools,
+    })
+}
+
+pub fn set_power_profile_blocking(profile: &str) -> Result<Value, (i32, String)> {
+    let normalized = profile.trim().to_ascii_lowercase();
+    if !matches!(normalized.as_str(), "performance" | "balanced" | "power-saver") {
+        return Err((
+            -32602,
+            format!("Geçersiz güç profili: '{normalized}' (performance, balanced, power-saver)"),
+        ));
+    }
+    match Command::new("powerprofilesctl").args(["set", &normalized]).output() {
+        Ok(out) if out.status.success() => Ok(json!({
+            "ok": true,
+            "power_profile": normalized,
+            "summary": format!("Donanım güç profili '{normalized}' olarak ayarlandı.")
+        })),
+        Ok(out) => Ok(json!({
+            "ok": false,
+            "power_profile": normalized,
+            "summary": format!("powerprofilesctl hatası: {}", String::from_utf8_lossy(&out.stderr).trim())
+        })),
+        Err(e) => Ok(json!({
+            "ok": false,
+            "power_profile": normalized,
+            "summary": format!("powerprofilesctl başlatılamadı: {e}")
+        })),
+    }
+}
+
+pub fn set_keyboard_layout_blocking(layout: &str) -> Result<Value, (i32, String)> {
+    let code = layout.trim().to_ascii_lowercase();
+    if !matches!(code.as_str(), "tr" | "us" | "de" | "fr" | "gb") {
+        return Err((
+            -32602,
+            format!("Desteklenmeyen klavye düzeni: '{code}' (tr, us, de, fr, gb)"),
+        ));
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let labwc_dir = PathBuf::from(&home).join(".config/labwc");
+    let _ = std::fs::create_dir_all(&labwc_dir);
+    let env_path = labwc_dir.join("environment");
+
+    let existing = std::fs::read_to_string(&env_path).unwrap_or_default();
+    let mut lines: Vec<String> = existing
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("XKB_DEFAULT_LAYOUT="))
+        .map(ToString::to_string)
+        .collect();
+    lines.push(format!("XKB_DEFAULT_LAYOUT={code}"));
+    let _ = std::fs::write(&env_path, format!("{}\n", lines.join("\n")));
+
+    let _ = Command::new("labwc").arg("--reconfigure").status();
+    let _ = Command::new("sudo")
+        .args(["-n", "localectl", "set-x11-keymap", &code])
+        .status();
+
+    Ok(json!({
+        "ok": true,
+        "keyboard_layout": code,
+        "summary": format!("Klavye düzeni '{}' olarak uygulandı.", code.to_uppercase())
+    }))
+}
+
+pub fn install_drivers_blocking() -> Result<Value, (i32, String)> {
+    let out = Command::new("sudo")
+        .args(["-n", "ubuntu-drivers", "install"])
+        .output()
+        .map_err(|e| (-32603, format!("ubuntu-drivers başlatılamadı: {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Ok(json!({
+        "ok": out.status.success(),
+        "output": if !stdout.is_empty() { stdout } else { stderr.clone() },
+        "summary": if out.status.success() {
+            "Önerilen donanım/GPU sürücüleri kuruldu (etkinleşmesi için yeniden başlatın)."
+        } else {
+            "Sürücü kurulumu tamamlanamadı."
+        }
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
