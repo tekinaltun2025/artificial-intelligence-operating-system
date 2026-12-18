@@ -1,7 +1,8 @@
 import React from 'react';
+import type { ConnectionMode } from '../ipc/client';
 import {
   IconBattery,
-  IconHeadphones,
+  IconBluetooth,
   IconLock,
   IconMic,
   IconPrismLogo,
@@ -11,18 +12,17 @@ import {
 
 interface TopBarProps {
   clockText: string;
-  batteryPercent: number;
+  batteryPercent: number | null;
   wakeWordEnabled: boolean;
-  wifiEnabled: boolean;
-  bluetoothDevice: string;
+  wifiEnabled: boolean | null;
+  bluetoothConnected: boolean | null;
+  connectionMode: ConnectionMode;
   quickControlOpen: boolean;
   settingsOpen: boolean;
-  notificationsOpen: boolean;
   minimal?: boolean;
   onGoHome: () => void;
   onToggleQuickControl: () => void;
   onToggleSettings: () => void;
-  onToggleNotifications: () => void;
   onLock: () => void;
 }
 
@@ -31,15 +31,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   batteryPercent,
   wakeWordEnabled,
   wifiEnabled,
-  bluetoothDevice,
+  bluetoothConnected,
+  connectionMode,
   quickControlOpen,
   settingsOpen,
-  notificationsOpen,
   minimal = false,
   onGoHome,
   onToggleQuickControl,
   onToggleSettings,
-  onToggleNotifications,
   onLock,
 }) => {
   if (minimal) {
@@ -55,15 +54,21 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         <div className="lg-surface lg-pill topbar-pill right-pill">
-          <span className="topbar-item">
-            <IconWifi size={14} />
-            <span>{wifiEnabled ? 'Wi-Fi 6E' : 'Wi-Fi Kapalı'}</span>
-          </span>
-          <span className="topbar-sep" />
-          <span className="topbar-item">
-            <IconBattery size={15} />
-            <span>%{batteryPercent}</span>
-          </span>
+          {wifiEnabled !== null && (
+            <>
+              <span className="topbar-item">
+                <IconWifi size={14} />
+                <span>{wifiEnabled ? 'Wi-Fi' : 'Wi-Fi Kapalı'}</span>
+              </span>
+              <span className="topbar-sep" />
+            </>
+          )}
+          {batteryPercent !== null && (
+            <span className="topbar-item">
+              <IconBattery size={15} />
+              <span>%{batteryPercent}</span>
+            </span>
+          )}
         </div>
       </header>
     );
@@ -76,7 +81,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className="topbar-brand-btn"
           onClick={onGoHome}
-          title="Ambient Kanvasa Dön"
+          title="Ana Ekrana Dön"
         >
           <span className="aether-prism-icon">
             <IconPrismLogo size={13} />
@@ -84,63 +89,42 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span>Aether OS</span>
         </button>
         <span className="topbar-sep" />
-        <button
-          type="button"
-          className={`topbar-item ${notificationsOpen ? 'is-active' : ''}`}
-          onClick={onToggleNotifications}
-          title="Canlı Ajan Bildirimleri"
-        >
-          <span className={`live-dot ${wakeWordEnabled ? 'emerald' : 'amber'}`} />
-          <span>{wakeWordEnabled ? 'Wake-Word Aktif' : 'Wake-Word Duraklatıldı'}</span>
-        </button>
+        <span className="topbar-item" title="Sistem Ajan Bağlantısı">
+          <span className={`live-dot ${connectionMode === 'live' ? 'emerald' : 'amber'}`} />
+          <span>{connectionMode === 'live' ? (wakeWordEnabled ? 'Wake-Word Aktif' : 'Ses Hazır') : 'Servis Bağlanıyor'}</span>
+        </span>
       </div>
 
       <div className="lg-surface lg-pill topbar-pill right-pill">
-        <button
-          type="button"
-          className="topbar-item"
-          onClick={onToggleQuickControl}
-          title="Hızlı Sistem Denetimi"
-        >
+        <button type="button" className="topbar-item" onClick={onToggleQuickControl} title="Hızlı Denetim">
           <IconMic size={14} />
-          <span>PipeWire AEC</span>
+          <span>PipeWire</span>
         </button>
         <span className="topbar-sep" />
-        <button
-          type="button"
-          className="topbar-item"
-          onClick={onToggleQuickControl}
-          title="Wi-Fi Ağları"
-        >
+        <button type="button" className="topbar-item" onClick={onToggleQuickControl} title="Wi-Fi">
           <IconWifi size={14} />
-          <span>{wifiEnabled ? 'Wi-Fi 6E' : 'Wi-Fi Kapalı'}</span>
+          <span>{wifiEnabled === null ? 'Wi-Fi' : wifiEnabled ? 'Wi-Fi Açık' : 'Wi-Fi Kapalı'}</span>
         </button>
         <span className="topbar-sep" />
-        <button
-          type="button"
-          className="topbar-item"
-          onClick={onToggleQuickControl}
-          title="Bluetooth Ses"
-        >
-          <IconHeadphones size={14} />
-          <span>{bluetoothDevice}</span>
+        <button type="button" className="topbar-item" onClick={onToggleQuickControl} title="Bluetooth">
+          <IconBluetooth size={14} />
+          <span>{bluetoothConnected ? 'BT Bağlı' : 'BT'}</span>
         </button>
-        <span className="topbar-sep" />
-        <button
-          type="button"
-          className="topbar-item"
-          onClick={onToggleQuickControl}
-          title="Pil & Güç Modu"
-        >
-          <IconBattery size={15} />
-          <span>Pil %{batteryPercent}</span>
-        </button>
+        {batteryPercent !== null && (
+          <>
+            <span className="topbar-sep" />
+            <button type="button" className="topbar-item" onClick={onToggleQuickControl} title="Pil">
+              <IconBattery size={15} />
+              <span>%{batteryPercent}</span>
+            </button>
+          </>
+        )}
         <span className="topbar-sep" />
         <button
           type="button"
           className={`topbar-icon-btn ${settingsOpen || quickControlOpen ? 'is-active' : ''}`}
           onClick={onToggleSettings}
-          title="Ayarlar ve Denetim Günlüğü"
+          title="Ayarlar"
           aria-label="Ayarlar"
         >
           <IconSettings size={14} />
@@ -149,8 +133,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className="topbar-icon-btn"
           onClick={onLock}
-          title="Ekranı Kilitle (Ctrl+L)"
-          aria-label="Ekranı Kilitle"
+          title="Kilitle (Ctrl+L)"
+          aria-label="Kilitle"
         >
           <IconLock size={14} />
         </button>

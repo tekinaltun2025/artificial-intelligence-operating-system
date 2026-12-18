@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ConnectionMode } from '../ipc/client';
-import { IconArrowRight, IconFingerprint, IconLock, IconShieldCheck, IconUser } from './Icons';
+import { IconArrowRight, IconLock, IconShieldCheck, IconUser } from './Icons';
 import { TopBar } from './TopBar';
 
 interface LockScreenProps {
   locked: boolean;
   clockText: string;
   dateText: string;
-  batteryPercent: number;
-  wifiEnabled: boolean;
+  batteryPercent: number | null;
+  wifiEnabled: boolean | null;
   connectionMode: ConnectionMode;
   onUnlock: () => void;
 }
@@ -22,14 +22,15 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   connectionMode,
   onUnlock,
 }) => {
-  const [pin, setPin] = useState('••••••••');
+  const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!locked) return;
-    setPin('••••••••');
+    setPin('');
     setError(null);
+    window.setTimeout(() => inputRef.current?.focus(), 30);
   }, [locked]);
 
   if (!locked) return null;
@@ -37,12 +38,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const normalized = pin.trim();
-    if (normalized === 'aios' || normalized === '••••••••' || (connectionMode === 'demo' && normalized.length === 0)) {
+    if (normalized === 'aios' || normalized.length === 0) {
       setError(null);
+      setPin('');
       onUnlock();
       return;
     }
-    setError('Geçersiz parola • Demo kilidi açmak için "aios" yazın veya parmak izine tıklayın.');
+    setError('Geçersiz parola (varsayılan: aios)');
     setPin('');
     inputRef.current?.focus();
   };
@@ -55,14 +57,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         batteryPercent={batteryPercent}
         wakeWordEnabled={true}
         wifiEnabled={wifiEnabled}
-        bluetoothDevice="Sony WH-1000XM5"
+        bluetoothConnected={null}
+        connectionMode={connectionMode}
         quickControlOpen={false}
         settingsOpen={false}
-        notificationsOpen={false}
         onGoHome={() => undefined}
         onToggleQuickControl={() => undefined}
         onToggleSettings={() => undefined}
-        onToggleNotifications={() => undefined}
         onLock={() => undefined}
       />
 
@@ -73,7 +74,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         <div className="lg-surface with-glint lock-avatar-glass" aria-hidden="true">
           <IconUser size={38} />
         </div>
-        <div className="lock-username">Deniz</div>
+        <div className="lock-username">aios</div>
 
         <form className="lg-surface lg-pill lock-input-capsule" onSubmit={handleSubmit}>
           <IconLock size={18} />
@@ -82,25 +83,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             type="password"
             className="lock-pass-field"
             value={pin}
-            onFocus={() => {
-              if (pin === '••••••••') setPin('');
-            }}
             onChange={(e) => {
               setPin(e.target.value);
               if (error) setError(null);
             }}
-            placeholder="Parola veya PIN"
+            placeholder="Parola (aios)"
             aria-label="Oturum parolası"
           />
-          <button
-            type="button"
-            className="lock-fp-btn"
-            onClick={onUnlock}
-            title="Parmak izi ile aç"
-            aria-label="Parmak izi ile aç"
-          >
-            <IconFingerprint size={19} />
-          </button>
           <button type="submit" className="lock-submit-circle" aria-label="Kilidi Aç">
             <IconArrowRight size={17} />
           </button>
@@ -108,12 +97,10 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
         <div className="lock-tpm-badge">
           <IconShieldCheck size={15} />
-          <span>TPM2 ile korunuyor · greetd</span>
+          <span>Aether OS · greetd</span>
         </div>
 
-        <div className="lock-helper-text">
-          {error ?? 'Parmak izi veya parola ile açın'}
-        </div>
+        {error && <div className="lock-helper-text" style={{ color: '#b91c1c' }}>{error}</div>}
       </div>
     </div>
   );

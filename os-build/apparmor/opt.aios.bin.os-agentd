@@ -20,7 +20,23 @@ profile opt.aios.bin.os-agentd /opt/aios/bin/os-agentd flags=(attach_disconnecte
   # Executable and AIOS runtime assets
   /opt/aios/bin/os-agentd mr,
   /opt/aios/** r,
-  /opt/aios/bin/surface-ctl.sh rix,
+  /etc/aios/** r,
+  /opt/aios/bin/surface-ctl.sh PUx,
+  /opt/aios/bin/aether-pkg-installer.sh PUx,
+
+  # System hardware control utilities (Tier 0 / Tier 1)
+  /usr/bin/brightnessctl rix,
+  /usr/bin/wpctl rix,
+  /usr/bin/nmcli rix,
+  /usr/bin/bluetoothctl rix,
+  /usr/bin/upower rix,
+  /usr/bin/flatpak rix,
+
+  # User config and data persistence
+  owner @{HOME}/.config/aios/ rw,
+  owner @{HOME}/.config/aios/** rw,
+  owner @{HOME}/.local/share/aios/ rw,
+  owner @{HOME}/.local/share/aios/** rw,
 
   # Runtime IPC sockets and temp workspaces
   owner /run/user/*/aios/ rw,

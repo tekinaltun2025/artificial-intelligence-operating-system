@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
+import type { ConnectionMode } from '../ipc/client';
+import type { SystemTelemetry } from '../types/protocol';
 import {
+  IconBattery,
   IconBluetooth,
-  IconCheck,
-  IconLock,
-  IconMic,
-  IconSpeaker,
+  IconCpu,
   IconSun,
   IconVolume,
   IconWifi,
@@ -12,137 +12,140 @@ import {
 
 interface QuickControlPopoverProps {
   open: boolean;
+  telemetry: SystemTelemetry | null;
+  connectionMode: ConnectionMode;
   brightness: number;
   volume: number;
   powerSave: boolean;
+  onToggleWifi: () => void;
   onChangeBrightness: (v: number) => void;
+  onCommitBrightness: (v: number) => void;
   onChangeVolume: (v: number) => void;
+  onCommitVolume: (v: number) => void;
   onChangePowerSave: (low: boolean) => void;
+  onReconnect: () => void;
   onClose: () => void;
 }
 
 export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
   open,
+  telemetry,
+  connectionMode,
   brightness,
   volume,
   powerSave,
+  onToggleWifi,
   onChangeBrightness,
+  onCommitBrightness,
   onChangeVolume,
+  onCommitVolume,
   onChangePowerSave,
+  onReconnect,
 }) => {
-  const [selectedWifi, setSelectedWifi] = useState('Aether-Lab 6E');
-  const [selectedAudio, setSelectedAudio] = useState<'bt' | 'speaker'>('bt');
-  const [aecEnabled, setAecEnabled] = useState(true);
-
   if (!open) return null;
+
+  const wifiEnabled = telemetry?.wifi_enabled ?? null;
+  const btConnected = telemetry?.bluetooth_connected ?? null;
 
   return (
     <div className="quick-popover-anchor" role="dialog" aria-label="Hızlı Sistem Denetimi">
       <div className="lg-surface with-glint quick-popover-glass">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '0 4px',
+          }}
+        >
           <span style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Hızlı Denetim</span>
-          <span className="tier-tag t0">T0</span>
+          <span
+            className={`tier-tag ${connectionMode === 'live' ? 't0' : 't2'}`}
+            style={{ fontSize: 11 }}
+          >
+            {connectionMode === 'live' ? 'Canlı' : 'Çevrimdışı'}
+          </span>
         </div>
 
-        {/* WI-FI Card */}
+        {/* Network & Bluetooth (Real Telemetry) */}
         <div className="quick-white-box">
-          <div className="quick-sec-label">WI-FI</div>
-          <button
-            type="button"
-            className={`quick-net-row ${selectedWifi === 'Aether-Lab 6E' ? 'is-active' : ''}`}
-            onClick={() => setSelectedWifi('Aether-Lab 6E')}
-          >
+          <div className="quick-sec-label">BAĞLANTI</div>
+
+          <div className="quick-net-row">
             <span className="quick-net-left">
               <IconWifi size={15} />
-              <span>Aether-Lab 6E</span>
-            </span>
-            {selectedWifi === 'Aether-Lab 6E' && (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12.5, fontWeight: 600, color: '#059669' }}>
-                <IconCheck size={13} />
-                Bağlı
+              <span>
+                Wi-Fi ·{' '}
+                {wifiEnabled === null ? 'Bilinmiyor' : wifiEnabled ? 'Açık' : 'Kapalı'}
               </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className={`quick-net-row ${selectedWifi === 'Ofis-5G' ? 'is-active' : ''}`}
-            onClick={() => setSelectedWifi('Ofis-5G')}
-          >
-            <span className="quick-net-left">
-              <IconWifi size={15} />
-              <span>Ofis-5G</span>
             </span>
-            <IconLock size={14} />
-          </button>
+            <button
+              type="button"
+              className={`toggle-switch ${wifiEnabled ? 'is-on' : ''}`}
+              onClick={onToggleWifi}
+              role="switch"
+              aria-checked={Boolean(wifiEnabled)}
+              aria-label="Wi-Fi aç veya kapat"
+              disabled={connectionMode !== 'live'}
+            >
+              <span className="toggle-thumb" />
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className={`quick-net-row ${selectedWifi === 'Misafir' ? 'is-active' : ''}`}
-            onClick={() => setSelectedWifi('Misafir')}
-          >
-            <span className="quick-net-left">
-              <IconWifi size={15} />
-              <span>Misafir</span>
-            </span>
-          </button>
-        </div>
-
-        {/* BLUETOOTH SES Card */}
-        <div className="quick-white-box">
-          <div className="quick-sec-label">BLUETOOTH SES</div>
-          <button
-            type="button"
-            className={`quick-net-row ${selectedAudio === 'bt' ? 'is-active' : ''}`}
-            onClick={() => setSelectedAudio('bt')}
-          >
+          <div className="quick-net-row">
             <span className="quick-net-left">
               <IconBluetooth size={15} />
-              <span>Sony WH-1000XM5</span>
+              <span>Bluetooth</span>
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-              <span className="tier-tag t1" style={{ fontSize: 10.5 }}>LDAC</span>
-              <span className={`radio-dot ${selectedAudio === 'bt' ? 'is-on' : ''}`} />
+            <span style={{ fontSize: 12.5, color: '#475569', fontWeight: 600 }}>
+              {btConnected === null ? '—' : btConnected ? 'Bağlı' : 'Bağlı cihaz yok'}
             </span>
-          </button>
-
-          <button
-            type="button"
-            className={`quick-net-row ${selectedAudio === 'speaker' ? 'is-active' : ''}`}
-            onClick={() => setSelectedAudio('speaker')}
-          >
-            <span className="quick-net-left">
-              <IconSpeaker size={15} />
-              <span>Dahili hoparlör</span>
-            </span>
-            <span className={`radio-dot ${selectedAudio === 'speaker' ? 'is-on' : ''}`} />
-          </button>
-        </div>
-
-        {/* PipeWire AEC Toggle Card */}
-        <div className="quick-white-box" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-            <IconMic size={16} />
-            <div>
-              <div style={{ fontSize: 13.5, fontWeight: 600 }}>PipeWire AEC</div>
-              <div style={{ fontSize: 12, color: '#64748b' }}>
-                {aecEnabled ? 'Yankı engelleme açık' : 'Yankı engelleme kapalı'}
-              </div>
-            </div>
           </div>
-          <button
-            type="button"
-            className={`toggle-switch ${aecEnabled ? 'is-on' : ''}`}
-            onClick={() => setAecEnabled((p) => !p)}
-            role="switch"
-            aria-checked={aecEnabled}
-            aria-label="PipeWire AEC"
-          >
-            <span className="toggle-thumb" />
-          </button>
         </div>
 
-        {/* Brightness & Volume Sliders Card */}
+        {/* Real Battery & Daemon Status */}
+        <div className="quick-white-box">
+          <div className="quick-sec-label">SİSTEM DURUMU</div>
+
+          <div className="quick-net-row">
+            <span className="quick-net-left">
+              <IconBattery size={15} />
+              <span>Pil</span>
+            </span>
+            <span style={{ fontSize: 12.5, color: '#0f172a', fontWeight: 600 }}>
+              {telemetry
+                ? `%${telemetry.battery_percent} (${telemetry.battery_state})`
+                : 'Okunamadı'}
+            </span>
+          </div>
+
+          <div className="quick-net-row">
+            <span className="quick-net-left">
+              <IconCpu size={15} />
+              <span>Yerel LLM / Ses</span>
+            </span>
+            <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
+              {telemetry
+                ? `${telemetry.llm_ready ? 'LLM Hazır' : 'LLM Yok'} · ${
+                    telemetry.voice_models_ready ? 'Ses Hazır' : 'Ses Yok'
+                  }`
+                : 'Servis bekleniyor'}
+            </span>
+          </div>
+
+          {connectionMode !== 'live' && (
+            <button
+              type="button"
+              className="btn-white-pill"
+              style={{ height: 32, fontSize: 12, border: '1px solid #e2e8f0', marginTop: 2 }}
+              onClick={onReconnect}
+            >
+              Sistem Servisine Yeniden Bağlan
+            </button>
+          )}
+        </div>
+
+        {/* Brightness & Volume Sliders */}
         <div className="quick-white-box" style={{ gap: 12 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div className="slider-label-row" style={{ fontSize: 13.5 }}>
@@ -157,6 +160,8 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               max={100}
               value={brightness}
               onChange={(e) => onChangeBrightness(Number(e.target.value))}
+              onPointerUp={(e) => onCommitBrightness(Number((e.target as HTMLInputElement).value))}
+              onKeyUp={(e) => onCommitBrightness(Number((e.target as HTMLInputElement).value))}
               className="aether-range"
               style={{ ['--val' as string]: `${brightness}%` }}
               aria-label="Ekran parlaklığı"
@@ -176,6 +181,8 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               max={100}
               value={volume}
               onChange={(e) => onChangeVolume(Number(e.target.value))}
+              onPointerUp={(e) => onCommitVolume(Number((e.target as HTMLInputElement).value))}
+              onKeyUp={(e) => onCommitVolume(Number((e.target as HTMLInputElement).value))}
               className="aether-range"
               style={{ ['--val' as string]: `${volume}%` }}
               aria-label="Ses düzeyi"
@@ -199,11 +206,11 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               className={`power-seg-btn ${powerSave ? 'is-active' : ''}`}
               onClick={() => onChangePowerSave(true)}
             >
-              Düşük Pil &lt;%20
+              Düşük Güç
             </button>
           </div>
           <div style={{ fontSize: 11.5, color: '#64748b' }}>
-            Pil %20&apos;nin altına inince otomatik açılır
+            Pil %20&apos;nin altına inince düşük güç modu otomatik etkinleşir.
           </div>
         </div>
       </div>

@@ -220,21 +220,15 @@ fn install_packages_with_catalog_and_installer(
         }));
     }
 
-    let csv = approved_pkgs
-        .iter()
-        .map(|(pkg, _, _)| pkg.id.as_str())
-        .collect::<Vec<_>>()
-        .join(",");
-
-    let output = Command::new(installer_path)
-        .arg("--install")
-        .arg(&csv)
-        .output()
-        .map_err(|e| (-32603, format!("Failed to launch {}: {e}", installer_path.display())))?;
-
     let mut installed = Vec::new();
-    if output.status.success() {
-        for (pkg, tier, reason) in &approved_pkgs {
+    for (pkg, tier, reason) in &approved_pkgs {
+        let output = Command::new(installer_path)
+            .arg("--install")
+            .arg(&pkg.id)
+            .output()
+            .map_err(|e| (-32603, format!("Failed to launch {}: {e}", installer_path.display())))?;
+
+        if output.status.success() {
             installed.push(pkg.id.clone());
             results.push(json!({
                 "id": pkg.id,
@@ -248,23 +242,16 @@ fn install_packages_with_catalog_and_installer(
                 "dry_run": false,
                 "message": format!("{} başarıyla kuruldu.", pkg.name),
             }));
-        }
-        Ok(json!({
-            "ok": failed.is_empty(),
-            "dry_run": false,
-            "installed": installed,
-            "failed": failed,
-            "results": results,
-            "summary": format!("{} paket başarıyla kuruldu.", installed.len()),
-        }))
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let detail = if stderr.is_empty() {
-            format!("Installer exited with status {}", output.status)
         } else {
-            stderr
-        };
-        for (pkg, tier, reason) in &approved_pkgs {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let detail = if !stderr.is_empty() {
+                stderr.lines().last().unwrap_or(&stderr).to_string()
+            } else if !stdout.is_empty() {
+                stdout.lines().last().unwrap_or(&stdout).to_string()
+            } else {
+                format!("Kurulum betiği hata koduyla çıktı ({})", output.status)
+            };
             failed.push(pkg.id.clone());
             results.push(json!({
                 "id": pkg.id,
@@ -276,18 +263,31 @@ fn install_packages_with_catalog_and_installer(
                 "tier": tier,
                 "reason": reason,
                 "dry_run": false,
-                "message": detail.clone(),
+                "message": detail,
             }));
         }
-        Ok(json!({
-            "ok": false,
-            "dry_run": false,
-            "installed": installed,
-            "failed": failed,
-            "results": results,
-            "summary": format!("Paket kurulumu başarısız: {detail}"),
-        }))
     }
+
+    let summary = if failed.is_empty() {
+        format!("{} paket başarıyla kuruldu.", installed.len())
+    } else if installed.is_empty() {
+        format!("{} paket kurulumu başarısız oldu.", failed.len())
+    } else {
+        format!(
+            "{} paket kuruldu, {} paket kurulumunda hata oluştu.",
+            installed.len(),
+            failed.len()
+        )
+    };
+
+    Ok(json!({
+        "ok": failed.is_empty(),
+        "dry_run": false,
+        "installed": installed,
+        "failed": failed,
+        "results": results,
+        "summary": summary,
+    }))
 }
 
 /// Embedded default catalog containing all 22 optional first-boot packages.

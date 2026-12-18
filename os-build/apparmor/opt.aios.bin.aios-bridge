@@ -19,6 +19,7 @@ profile opt.aios.bin.aios-bridge /opt/aios/bin/aios-bridge flags=(attach_disconn
   # Executable and AIOS runtime assets
   /opt/aios/bin/aios-bridge mr,
   /opt/aios/** r,
+  /opt/aios/bin/surface-ctl.sh PUx,
 
   # Runtime IPC sockets and temp workspaces
   owner /run/user/*/aios/ rw,

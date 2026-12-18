@@ -8,8 +8,10 @@ PartOf=graphical-session.target
 [Service]
 Type=simple
 Environment=AIOS_WS_URL=ws://127.0.0.1:7420/rpc
-Environment=WAYLAND_DISPLAY=wayland-1
-ExecStart=/opt/aios/bin/aios-shell-host --dist-dir /opt/aios/shell --layer overlay
+Environment=GDK_BACKEND=wayland
+Environment=LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libgtk4-layer-shell.so.0
+Environment=WAYLAND_DISPLAY=wayland-0
+ExecStart=/opt/aios/bin/aios-shell-host --dist-dir /opt/aios/shell --layer bottom --exclusive-zone -1
 Restart=on-failure
 RestartSec=2
 

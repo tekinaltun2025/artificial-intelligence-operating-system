@@ -61,28 +61,36 @@ PY
 set_mode() {
   local mode="$1"
   local layout="${2:-left_70}"
-  require_niri
+  local has_niri=false
+  if [[ -n "${NIRI_SOCKET:-}" ]] && command -v niri >/dev/null 2>&1; then
+    has_niri=true
+  fi
 
   case "$mode" in
     ambient)
-      # Move focus away from embedded windows / minimize traditional surfaces onto background workspace
-      niri msg action focus-workspace 2 >/dev/null 2>&1 || true
+      if [[ "$has_niri" == "true" ]]; then
+        niri msg action focus-workspace 2 >/dev/null 2>&1 || true
+      fi
       send_uds_rpc "$AGENT_SOCK" "surface.command" '{"action":"set_mode","mode":"ambient"}'
       ;;
     split)
-      niri msg action focus-workspace 1 >/dev/null 2>&1 || true
-      if [[ "$layout" == "right_70" ]]; then
-        niri msg action move-column-right >/dev/null 2>&1 || true
-      else
-        niri msg action move-column-left >/dev/null 2>&1 || true
+      if [[ "$has_niri" == "true" ]]; then
+        niri msg action focus-workspace 1 >/dev/null 2>&1 || true
+        if [[ "$layout" == "right_70" ]]; then
+          niri msg action move-column-right >/dev/null 2>&1 || true
+        else
+          niri msg action move-column-left >/dev/null 2>&1 || true
+        fi
+        niri msg action set-column-width "70%" >/dev/null 2>&1 || true
       fi
-      niri msg action set-column-width "70%" >/dev/null 2>&1 || true
       send_uds_rpc "$AGENT_SOCK" "surface.command" '{"action":"set_mode","mode":"split"}'
       ;;
     immersive)
-      niri msg action focus-workspace 1 >/dev/null 2>&1 || true
-      niri msg action set-column-width "100%" >/dev/null 2>&1 || true
-      niri msg action fullscreen-window >/dev/null 2>&1 || true
+      if [[ "$has_niri" == "true" ]]; then
+        niri msg action focus-workspace 1 >/dev/null 2>&1 || true
+        niri msg action set-column-width "100%" >/dev/null 2>&1 || true
+        niri msg action fullscreen-window >/dev/null 2>&1 || true
+      fi
       send_uds_rpc "$AGENT_SOCK" "surface.command" '{"action":"set_mode","mode":"immersive"}'
       ;;
     *)
@@ -96,18 +104,45 @@ launch_app() {
   local app_id="$1"
   local target="${2:-}"
   local layout="${3:-left_70}"
-  require_niri
 
-  niri msg action focus-workspace 1 >/dev/null 2>&1 || true
+  if [[ -n "${NIRI_SOCKET:-}" ]] && command -v niri >/dev/null 2>&1; then
+    niri msg action focus-workspace 1 >/dev/null 2>&1 || true
+  fi
 
-  if command -v flatpak >/dev/null 2>&1; then
+  # Map known app IDs to native binaries when available, falling back to Flatpak.
+  local native_bin=""
+  case "$app_id" in
+    foot|terminal) native_bin="foot" ;;
+    org.gnome.Evince|evince) native_bin="evince" ;;
+    google-chrome|chrome) native_bin="google-chrome" ;;
+    chromium) native_bin="chromium" ;;
+    code|vscode) native_bin="code" ;;
+    htop) native_bin="foot" ; target="-e htop" ;;
+    org.remmina.Remmina|remmina) native_bin="remmina" ;;
+    gparted) native_bin="gparted" ;;
+    *)
+      if command -v "$app_id" >/dev/null 2>&1; then
+        native_bin="$app_id"
+      fi
+      ;;
+  esac
+
+  if [[ -n "$native_bin" ]] && command -v "$native_bin" >/dev/null 2>&1; then
+    if [[ "$app_id" == "htop" ]]; then
+      nohup foot -e htop >/dev/null 2>&1 &
+    elif [[ -n "$target" ]]; then
+      nohup "$native_bin" "$target" >/dev/null 2>&1 &
+    else
+      nohup "$native_bin" >/dev/null 2>&1 &
+    fi
+  elif command -v flatpak >/dev/null 2>&1; then
     if [[ -n "$target" ]]; then
       nohup flatpak run "$app_id" "$target" >/dev/null 2>&1 &
     else
       nohup flatpak run "$app_id" >/dev/null 2>&1 &
     fi
   else
-    echo "error: flatpak is not installed" >&2
+    echo "error: app '$app_id' is not installed" >&2
     exit 1
   fi
 
@@ -120,8 +155,9 @@ launch_app() {
 
 close_app() {
   local app_id="$1"
-  require_niri
-  niri msg action close-window >/dev/null 2>&1 || true
+  if [[ -n "${NIRI_SOCKET:-}" ]] && command -v niri >/dev/null 2>&1; then
+    niri msg action close-window >/dev/null 2>&1 || true
+  fi
   send_uds_rpc "$AGENT_SOCK" "surface.command" \
     "$(printf '{"action":"close_embedded","app_id":"%s"}' "$app_id")"
 }

@@ -68,13 +68,13 @@ export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
     default_selected: true,
   },
   {
-    id: 'antigravity-agy',
+    id: 'antigravity',
     name: 'Antigravity (agy)',
-    category: 'AI Kodlama Ajanları',
+    category: 'ai-agents',
     description: 'Google Antigravity ajan orkestrasyon CLI ve çalışma ortamı.',
-    method: 'apt',
-    source: 'antigravity-agy',
-    default_selected: true,
+    method: 'custom_url',
+    source: 'https://antigravity.google/install.sh',
+    default_selected: false,
   },
   {
     id: 'opencode',
@@ -86,11 +86,11 @@ export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
     default_selected: true,
   },
   {
-    id: 'openai-codex',
+    id: 'codex',
     name: 'OpenAI Codex',
-    category: 'AI Kodlama Ajanları',
+    category: 'ai-agents',
     description: 'OpenAI Codex CLI yerel kod üretimi ve düzenleme ajanı.',
-    method: 'npm',
+    method: 'npm_global',
     source: '@openai/codex',
     default_selected: false,
   },
@@ -151,13 +151,13 @@ export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
     default_selected: false,
   },
   {
-    id: 'open-webui',
+    id: 'openwebui',
     name: 'Open WebUI',
-    category: 'Yerel LLM & Fine-Tuning',
+    category: 'local-llm',
     description: 'Ollama ve OpenAI uyumlu modeller için yerel web arayüzü.',
-    method: 'pip',
-    source: 'open-webui',
-    default_selected: true,
+    method: 'docker_image',
+    source: 'ghcr.io/open-webui/open-webui:main',
+    default_selected: false,
   },
   {
     id: 'unsloth',
@@ -198,13 +198,13 @@ export const DEFAULT_PACKAGE_CATALOG: CatalogPackage[] = [
     default_selected: true,
   },
   {
-    id: 'google-chrome',
+    id: 'chrome',
     name: 'Google Chrome (Son Sürüm)',
-    category: 'Geliştirme & Otomasyon',
+    category: 'dev-tools',
     description: 'Google Chrome kararlı son sürüm web tarayıcı ve DevTools.',
-    method: 'apt',
-    source: 'google-chrome-stable',
-    default_selected: true,
+    method: 'deb_url',
+    source: 'https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb',
+    default_selected: false,
   },
   {
     id: 'magnitude',
@@ -306,14 +306,13 @@ function makeId(): string {
 
 export class AiosIpcClient {
   private ws: WebSocket | null = null;
+  private reconnectTimer: number | null = null;
+  private manuallyDisconnected = false;
   private readonly endpoint: string;
-  private mode: ConnectionMode = 'demo';
+  private mode: ConnectionMode = 'connecting';
   private pending = new Map<string, PendingRpc>();
   private notificationListeners = new Set<NotificationHandler>();
   private connectionListeners = new Set<ConnectionListener>();
-  private demoBrightness = 60;
-  private demoVolume = 45;
-  private demoBluetooth = true;
   private demoBatteryPercent = 84;
   private demoConfig: AgentConfig = {
     air_gapped_mode: true,
@@ -337,7 +336,23 @@ export class AiosIpcClient {
     return this.endpoint;
   }
 
+  private scheduleReconnect(): void {
+    if (this.manuallyDisconnected || this.reconnectTimer !== null) return;
+    if (typeof window === 'undefined') return;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.manuallyDisconnected && (!this.ws || this.ws.readyState === WebSocket.CLOSED)) {
+        this.connect();
+      }
+    }, 2000);
+  }
+
   connect(): void {
+    this.manuallyDisconnected = false;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (typeof WebSocket === 'undefined') {
       this.setMode('demo');
       return;
@@ -355,8 +370,9 @@ export class AiosIpcClient {
         if (socket.readyState !== WebSocket.OPEN) {
           socket.close();
           this.setMode('demo');
+          this.scheduleReconnect();
         }
-      }, 900);
+      }, 2500);
 
       socket.onopen = () => {
         window.clearTimeout(connectTimeout);
@@ -370,6 +386,7 @@ export class AiosIpcClient {
       socket.onerror = () => {
         window.clearTimeout(connectTimeout);
         this.setMode('demo');
+        this.scheduleReconnect();
       };
 
       socket.onclose = () => {
@@ -377,17 +394,24 @@ export class AiosIpcClient {
         this.ws = null;
         for (const [id, entry] of this.pending.entries()) {
           window.clearTimeout(entry.timer);
-          entry.reject(new Error('IPC socket closed'));
+          entry.reject(new Error('IPC bağlantısı kapandı'));
           this.pending.delete(id);
         }
         this.setMode('demo');
+        this.scheduleReconnect();
       };
     } catch {
       this.setMode('demo');
+      this.scheduleReconnect();
     }
   }
 
   disconnect(): void {
+    this.manuallyDisconnected = true;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.ws) {
       this.ws.close();
       this.ws = null;
@@ -419,11 +443,12 @@ export class AiosIpcClient {
         method,
         params,
       };
+      const timeoutMs = method === 'agent.install_catalog' ? 600_000 : 15_000;
       return new Promise<R>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           this.pending.delete(id);
-          reject(new Error(`JSON-RPC timeout for ${method}`));
-        }, 10000);
+          reject(new Error(`JSON-RPC zaman aşımı (${method})`));
+        }, timeoutMs);
 
         this.pending.set(id, {
           resolve: (val) => resolve(val as R),
@@ -647,25 +672,14 @@ export class AiosIpcClient {
       }
 
       case 'agent.get_telemetry':
-        return {
-          battery_percent: this.demoBatteryPercent,
-          battery_state: 'discharging',
-          wifi_enabled: !this.demoConfig.air_gapped_mode,
-          bluetooth_connected: this.demoBluetooth,
-          power_profile: this.demoBatteryPercent < 20 ? 'power-saver' : 'balanced',
-          llm_ready: true,
-          voice_models_ready: true,
-          mcp_tools: DEFAULT_MCP_TOOLS,
-        } satisfies SystemTelemetry;
+        throw new Error('aios-bridge bağlı değil');
 
       case 'voice.get_models':
         return {
-          whisper_ready: true,
-          piper_ready: true,
-          vad_ready: true,
-          memory_ready: true,
-          whisper_model: 'ggml-small-q5_1',
-          piper_voice: 'tr_TR-dfki-medium',
+          whisper_ready: false,
+          piper_ready: false,
+          vad_ready: false,
+          memory_ready: false,
         } satisfies VoiceModelStatus;
 
       case 'agent.get_catalog':
@@ -678,38 +692,22 @@ export class AiosIpcClient {
         );
 
       case 'surface.command':
-        return { ok: true, applied: params };
+        return { ok: false, error: 'aios-bridge bağlı değil' };
 
       case 'agent.approve': {
-        const action = (params.action ?? {}) as Partial<CardAction>;
-        const target = action.target ?? '/home/user/Archive/2024-backups';
-        this.emitNotification('policy.audit_event', {
-          action: action.tool ?? action.id ?? 'approved_action',
-          target,
-          tier: 2,
-          decision: 'allowed',
-          timestamp: new Date().toISOString(),
-        });
         return {
           turn_id: makeId(),
           surface_mode: 'ambient',
-          spoken_text: 'Onay doğrulandı, işlem güvenli denetim kaydıyla tamamlandı.',
+          spoken_text: 'Sistem servisi (aios-bridge) bağlı olmadığı için onay yürütülemedi.',
           embedded_surface: null,
           cards: [
             {
-              id: `done-${Date.now()}`,
+              id: `offline-approve-${Date.now()}`,
               type: 'summary',
-              title: 'Tier 2 İşlem Tamamlandı',
-              subtitle: action.label ?? 'Onaylı Sistem Eylemi',
-              status: 'verified',
-              body: `${target} üzerindeki işlem imza doğrulaması ile yürütüldü ve denetim günlüğüne yazıldı.`,
-              items: [
-                {
-                  title: 'Denetim İzi',
-                  detail: `Tool: ${action.tool ?? 'os.policy.exec'} • İmza doğrulandı`,
-                  severity: 'info',
-                },
-              ],
+              title: 'Servis Bağlantısı Gerekli',
+              subtitle: 'aios-bridge çevrimdışı',
+              status: 'offline',
+              body: 'Tier 2 onaylı işlemler yalnızca canlı os-agentd servisi bağlıyken yürütülür.',
             },
           ],
         } satisfies AgentResponse;
@@ -722,13 +720,10 @@ export class AiosIpcClient {
         );
 
       case 'memory.search':
-        return this.buildDemoMemorySearch(
-          String(params.query ?? ''),
-          typeof params.limit === 'number' ? params.limit : 5,
-        );
+        return { hits: [] } satisfies MemorySearchResponse;
 
       default:
-        return { ok: true };
+        return { ok: false };
     }
   }
 
@@ -736,504 +731,65 @@ export class AiosIpcClient {
     const uniqueIds = Array.from(new Set(packages.filter((id) => id.trim().length > 0)));
     const catalogById = new Map(DEFAULT_PACKAGE_CATALOG.map((pkg) => [pkg.id, pkg]));
 
+    if (!dryRun) {
+      const results: CatalogInstallItemResult[] = uniqueIds.map((id) => ({
+        id,
+        name: catalogById.get(id)?.name ?? id,
+        status: 'failed',
+        message: 'Sistem servisi (aios-bridge / os-agentd) bağlı değil.',
+      }));
+      return {
+        ok: false,
+        dry_run: false,
+        installed: [],
+        failed: uniqueIds,
+        results,
+        summary: 'Sistem servisi (aios-bridge) bağlantısı yok; gerçek kurulum başlatılamadı.',
+      };
+    }
+
     const results: CatalogInstallItemResult[] = uniqueIds.map((id) => {
       const pkg = catalogById.get(id);
       if (!pkg) {
-        return {
-          id,
-          status: 'failed',
-          message: 'Katalogda eşleşen paket bulunamadı.',
-        };
+        return { id, status: 'failed', message: 'Katalogda eşleşen paket bulunamadı.' };
       }
       return {
         id: pkg.id,
         name: pkg.name,
-        status: dryRun ? 'simulated' : 'installed',
-        message: dryRun
-          ? `Dry-run doğrulandı (${pkg.method}: ${pkg.source})`
-          : `Demo kurulumu tamamlandı (${pkg.method}: ${pkg.source})`,
+        status: 'simulated',
+        message: `Dry-run planı (${pkg.method}: ${pkg.source})`,
       };
     });
 
-    const installed = results
-      .filter((item) => item.status === 'installed' || item.status === 'simulated')
-      .map((item) => item.id);
-    const failed = results
-      .filter((item) => item.status === 'failed')
-      .map((item) => item.id);
-
-    const summary =
-      uniqueIds.length === 0
-        ? 'Kurulacak paket seçilmedi.'
-        : dryRun
-          ? `${installed.length} paket için kurulum planı doğrulandı (dry-run).`
-          : `${installed.length} paket başarıyla işlendi${failed.length > 0 ? `, ${failed.length} hata` : ''}.`;
-
+    const installed = results.filter((i) => i.status === 'simulated').map((i) => i.id);
+    const failed = results.filter((i) => i.status === 'failed').map((i) => i.id);
     return {
       ok: failed.length === 0,
-      dry_run: dryRun,
+      dry_run: true,
       installed,
       failed,
       results,
-      summary,
+      summary: `${installed.length} paket için dry-run planı doğrulandı.`,
     };
   }
 
-  private buildDemoMemorySearch(query: string, limit: number): MemorySearchResponse {
-    const normalized = query.trim().toLocaleLowerCase('tr-TR');
-    const tokens = normalized.split(/\s+/).filter((t) => t.length > 0 && t !== '*');
-
-    const corpus: MemorySearchHit[] = [
-      {
-        id: 'mem-contract-pdf',
-        path: '/home/user/Documents/Tedarik_Sozlesmesi_2026.pdf',
-        title: 'Tedarik Sözleşmesi 2026',
-        snippet:
-          'Madde 8.2: 30 gün önceden bildirim yapılmazsa kalan yıllık bedelin %18 oranında tek taraflı fesih cezası uygulanır.',
-        score: 0.96,
-      },
-      {
-        id: 'mem-contract-notes',
-        path: '/home/user/Notes/Tedarik_Risk_Ozeti.md',
-        title: 'Tedarik Risk Özeti & Hukuk Notları',
-        snippet:
-          'Alt yüklenici erişim loglarının 36 ay boyunca AB bölgesinde saklanması ve denetime açık tutulması gerekiyor.',
-        score: 0.91,
-      },
-      {
-        id: 'mem-pipewire-aec',
-        path: '/etc/pipewire/pipewire.conf.d/99-aios-aec.conf',
-        title: 'PipeWire WebRTC AEC Yapılandırması',
-        snippet:
-          'aios_mic_clean ve aios_speaker_ref düğümleri ile hoparlörden çıkan TTS sesinin Silero VAD ve STT motoruna sızması engellenir.',
-        score: 0.87,
-      },
-      {
-        id: 'mem-aios-arch',
-        path: '/home/user/Projects/ai-native-os/docs/architecture.md',
-        title: 'Aether AI OS Mimari Tasarım Belgesi',
-        snippet:
-          'Niri Wayland compositor, wlr-layer-shell tabanlı ai-shell, os-agentd politika katmanı ve memoryd hibrit FTS5/vektör arama servisi.',
-        score: 0.84,
-      },
-      {
-        id: 'mem-q4-budget',
-        path: '/home/user/Documents/Q4_Butce_Plani_2026.md',
-        title: 'Q4 Bütçe Planı ve Altyapı Giderleri',
-        snippet:
-          'Donanım, bulut yedekleme ve yıllık yazılım lisans yenileme kalemleri toplamı %12 optimizasyon hedefiyle güncellendi.',
-        score: 0.79,
-      },
-      {
-        id: 'mem-backup-readme',
-        path: '/home/user/Archive/2024-backups/README.txt',
-        title: '2024 Yedek Arşivi Manifestosu',
-        snippet:
-          'Eski çalışma alanı anlık görüntüleri (142 dosya, 3.8 GB). Kalıcı silme işlemleri Tier 2 imza onayı gerektirir.',
-        score: 0.74,
-      },
-    ];
-
-    const scored = corpus
-      .map((hit) => {
-        if (tokens.length === 0) {
-          return { hit, matchScore: hit.score };
-        }
-        const hay = `${hit.title} ${hit.path} ${hit.snippet}`.toLocaleLowerCase('tr-TR');
-        const matched = tokens.filter((tok) => hay.includes(tok)).length;
-        if (matched === 0) return null;
-        return { hit, matchScore: hit.score + matched };
-      })
-      .filter((entry): entry is { hit: MemorySearchHit; matchScore: number } => entry !== null)
-      .sort((a, b) => b.matchScore - a.matchScore)
-      .slice(0, Math.max(1, limit))
-      .map((entry) => entry.hit);
-
-    return { hits: scored };
-  }
-
-  private buildDemoTurnResponse(utterance: string, silentMode: boolean): AgentResponse {
-    const q = utterance.toLocaleLowerCase('tr-TR');
+  private buildDemoTurnResponse(_utterance: string, silentMode: boolean): AgentResponse {
     const turnId = makeId();
-
-    if (q.includes('not al') || q.includes('note:')) {
-      const noteText = utterance.replace(/^(not al:|not al|note:)\s*/i, '').trim() || 'hızlı görev';
-      return {
-        turn_id: turnId,
-        surface_mode: 'ambient',
-        spoken_text: silentMode ? '' : `Not kaydedildi: ${noteText}`,
-        embedded_surface: null,
-        cards: [
-          {
-            id: 'card-mcp-note',
-            type: 'summary',
-            title: 'Hızlı Not Kaydedildi',
-            subtitle: 'MCP • notes.quick_capture (Tier 0)',
-            status: 'captured',
-            body: `quick-notes.md dosyasına zaman damgalı not eklendi: "${noteText}"`,
-            items: [
-              {
-                title: 'Hedef Dosya',
-                detail: '/tmp/aios-notes/quick-notes.md',
-                severity: 'info',
-              },
-            ],
-          },
-        ],
-      };
-    }
-
-    if (
-      q.includes('yüklü uygulamalar') ||
-      q.includes('yuklu uygulamalar') ||
-      q.includes('list apps')
-    ) {
-      return {
-        turn_id: turnId,
-        surface_mode: 'ambient',
-        spoken_text: silentMode ? '' : 'Yüklü Flatpak uygulamaları listelendi.',
-        embedded_surface: null,
-        cards: [
-          {
-            id: 'card-mcp-flatpak-list',
-            type: 'action_list',
-            title: 'Yüklü Flatpak Uygulamaları',
-            subtitle: 'MCP • flatpak.list_apps (Tier 0)',
-            status: 'ready',
-            body: 'Flatpak ortamında algılanan masaüstü uygulamaları aşağıda listelenir.',
-            actions: [
-              {
-                id: 'app-evince',
-                label: 'Evince Belge Görüntüleyici (org.gnome.Evince)',
-                tier: 0,
-                tool: 'surface.command',
-                target: 'split',
-              },
-              {
-                id: 'app-firefox',
-                label: 'Firefox Web Tarayıcı (org.mozilla.firefox)',
-                tier: 0,
-                tool: 'surface.command',
-                target: 'split',
-              },
-            ],
-          },
-        ],
-      };
-    }
-
-    if (
-      q.includes('ekran') &&
-      (q.includes('hata') || q.includes('açıkla') || q.includes('acikla') || q.includes('capture'))
-    ) {
-      return {
-        turn_id: turnId,
-        surface_mode: 'ambient',
-        spoken_text: silentMode ? '' : 'Ekran bağlamı yakalandı ve incelendi.',
-        embedded_surface: null,
-        cards: [
-          {
-            id: 'card-mcp-screen-context',
-            type: 'summary',
-            title: 'Ekran Bağlamı Analizi',
-            subtitle: 'MCP • screen.capture_context (Tier 1)',
-            status: 'captured',
-            body: 'Wayland oturumundan ekran bağlamı yakalandı. Etkin yüzeyde kritik bir sistem hatası saptanmadı.',
-            items: [
-              {
-                title: 'Yakalama Kaynağı',
-                detail: 'grim / xdg-desktop-portal-wlr • eDP-1',
-                severity: 'info',
-              },
-            ],
-          },
-        ],
-      };
-    }
-
-    if (q.includes('pil') || q.includes('batarya') || q.includes('battery')) {
-      return {
-        turn_id: turnId,
-        surface_mode: 'ambient',
-        spoken_text: silentMode
-          ? ''
-          : `Pil seviyesi yüzde ${this.demoBatteryPercent}, güç profili dengeli modda.`,
-        embedded_surface: null,
-        cards: [
-          {
-            id: 'card-sys-battery',
-            type: 'system_control',
-            title: 'Pil & Sistem Durumu',
-            subtitle: 'Tier 0 UPower + PowerProfiles',
-            status: 'ready',
-            body: `Pil %${this.demoBatteryPercent} (deşarj). Wake-Word %20 eşiğinin üzerinde olduğu için etkin.`,
-            items: [
-              {
-                title: 'Pil Seviyesi',
-                detail: `%${this.demoBatteryPercent} • ${this.demoBatteryPercent < 20 ? 'Güç Tasarrufu' : 'Normal'}`,
-                severity: this.demoBatteryPercent < 20 ? 'high' : 'info',
-              },
-              {
-                title: 'Güç Profili',
-                detail: this.demoBatteryPercent < 20 ? 'power-saver' : 'balanced',
-                severity: 'info',
-              },
-            ],
-            actions: [
-              {
-                id: 'sys-power-saver',
-                label: 'Güç Tasarrufu Profilini Etkinleştir',
-                tier: 0,
-                tool: 'power.set_profile',
-                target: 'power-saver',
-              },
-            ],
-          },
-        ],
-      };
-    }
-
-    if (q.includes('sil') || q.includes('delete') || q.includes('onay') || q.includes('backup')) {
-      this.emitNotification('policy.audit_event', {
-        action: 'fs.delete_recursive',
-        target: '/home/user/Archive/2024-backups',
-        tier: 2,
-        decision: 'pending_approval',
-        timestamp: new Date().toISOString(),
-      });
-      return {
-        turn_id: turnId,
-        surface_mode: 'ambient',
-        spoken_text: silentMode
-          ? ''
-          : 'Bu işlem geri alınamaz. Devam etmeden önce Tier 2 onayınızı bekliyorum.',
-        embedded_surface: null,
-        cards: [
-          {
-            id: 'card-tier2-delete',
-            type: 'approval',
-            title: 'Kalıcı Klasör Silme Onayı',
-            subtitle: 'Tier 2 • Geri Alınamaz İşlem',
-            status: 'awaiting_approval',
-            body: '/home/user/Archive/2024-backups dizini ve içindeki 142 dosya (3.8 GB) kalıcı olarak silinecek.',
-            items: [
-              {
-                title: 'Hedef Dizin',
-                detail: '/home/user/Archive/2024-backups',
-                severity: 'high',
-              },
-              {
-                title: 'Politika Kontrolü',
-                detail: 'aios-policy: ~/.ssh, ~/.gnupg, /etc kara listesi dışında ancak Tier 2 onay zorunlu.',
-                severity: 'medium',
-              },
-            ],
-            actions: [
-              {
-                id: 'approve-delete-backups',
-                label: 'Onayla ve Kalıcı Sil',
-                tier: 2,
-                tool: 'fs.delete_recursive',
-                target: '/home/user/Archive/2024-backups',
-              },
-              {
-                id: 'move-to-quarantine',
-                label: 'Bunun Yerine Karantinaya Taşı',
-                tier: 1,
-                tool: 'fs.quarantine',
-                target: '/home/user/Archive/2024-backups',
-              },
-            ],
-          },
-        ],
-      };
-    }
-
-    if (q.includes('parlak') || q.includes('brightness') || q.includes('%60') || q.includes('ses')) {
-      this.demoBrightness = 60;
-      return {
-        turn_id: turnId,
-        surface_mode: 'ambient',
-        spoken_text: silentMode ? '' : 'Ekran parlaklığı yüzde altmışa ayarlandı.',
-        embedded_surface: null,
-        cards: [
-          {
-            id: 'card-sys-brightness',
-            type: 'system_control',
-            title: 'Sistem & Donanım Kontrolü',
-            subtitle: 'Tier 0 Deterministik Yönlendirme',
-            status: 'applied',
-            body: 'Parlaklık %60 olarak uygulandı. Anlık donanım parametrelerini aşağıdan ince ayarlayabilirsiniz.',
-            items: [
-              {
-                title: 'Ekran Parlaklığı',
-                detail: `${this.demoBrightness}% (eDP-1 • HiDPI)`,
-                severity: 'info',
-              },
-              {
-                title: 'Ses Çıkışı',
-                detail: `${this.demoVolume}% (PipeWire AEC Aktif)`,
-                severity: 'info',
-              },
-              {
-                title: 'Bluetooth Ses',
-                detail: this.demoBluetooth ? 'Bağlı • Sony WH-1000XM5' : 'Hazır',
-                severity: 'info',
-              },
-            ],
-            actions: [
-              {
-                id: 'sys-quiet-profile',
-                label: 'Sessiz Güç Profili',
-                tier: 0,
-                tool: 'power.set_profile',
-                target: 'power-saver',
-              },
-              {
-                id: 'sys-dnd-toggle',
-                label: 'Bildirimleri Sustur',
-                tier: 0,
-                tool: 'shell.dnd',
-                target: 'on',
-              },
-            ],
-          },
-        ],
-      };
-    }
-
-    if (q.includes('zamanlay') || q.includes('timer') || q.includes('odak') || q.includes('medya')) {
-      return {
-        turn_id: turnId,
-        surface_mode: 'ambient',
-        spoken_text: silentMode ? '' : '25 dakikalık odak zamanlayıcısı başlatıldı.',
-        embedded_surface: null,
-        cards: [
-          {
-            id: 'card-focus-timer',
-            type: 'media_or_timer',
-            title: 'Odak Zamanlayıcısı',
-            subtitle: 'Derin Çalışma Oturumu • 25:00',
-            status: 'running',
-            body: 'PipeWire ambient ses kanalı %25 seviyesinde tutuluyor; arka plan bildirimleri ertelendi.',
-            items: [
-              {
-                title: 'Kalan Süre',
-                detail: '25:00',
-                severity: 'info',
-              },
-              {
-                title: 'Arka Plan Sesi',
-                detail: 'Lo-Fi Obsidian Stream • PipeWire AEC Korumalı',
-                severity: 'info',
-              },
-            ],
-            actions: [
-              {
-                id: 'timer-toggle',
-                label: 'Duraklat / Sürdür',
-                tier: 0,
-                tool: 'timer.toggle',
-                target: 'focus-25',
-              },
-              {
-                id: 'timer-reset',
-                label: 'Sıfırla',
-                tier: 0,
-                tool: 'timer.reset',
-                target: 'focus-25',
-              },
-            ],
-          },
-        ],
-      };
-    }
-
-    // Default / "Bluetooth + Sözleşme PDF" full multi-card + split embedded surface scenario
-    this.demoBluetooth = true;
     return {
       turn_id: turnId,
-      surface_mode: 'split',
+      surface_mode: 'ambient',
       spoken_text: silentMode
         ? ''
-        : 'Sony kulaklık bağlandı ve sözleşme PDF’i sol alana açıldı. İki kritik risk maddesi buldum.',
-      embedded_surface: {
-        app_id: 'org.gnome.Evince',
-        target: '/home/user/Documents/Tedarik_Sozlesmesi_2026.pdf',
-        layout: 'left_70',
-      },
+        : 'Sistem ajanı (aios-bridge / os-agentd) şu an bağlı değil.',
+      embedded_surface: null,
       cards: [
         {
-          id: 'card-contract-summary',
+          id: `offline-turn-${Date.now()}`,
           type: 'summary',
-          title: 'Tedarik Sözleşmesi — Özet & Riskler',
-          subtitle: 'memoryd • Tedarik_Sozlesmesi_2026.pdf',
-          status: 'ready',
-          body: '42 sayfalık tedarik sözleşmesi tarandı. Ödeme vadesi ve fesih tazminatı maddeleri öne çıkıyor.',
-          items: [
-            {
-              title: 'Madde 8.2 — Tek Taraflı Fesih Cezası',
-              detail: '30 gün önceden bildirim yapılmazsa kalan yıllık bedelin %18’i oranında ceza öngörülüyor.',
-              severity: 'high',
-            },
-            {
-              title: 'Madde 12.1 — Veri Saklama & Denetim',
-              detail: 'Alt yüklenici loglarının 36 ay AB bölgesinde tutulması zorunlu.',
-              severity: 'medium',
-            },
-            {
-              title: 'Bluetooth Bağlantısı',
-              detail: 'Sony WH-1000XM5 (LDAC) bağlandı; PipeWire WebRTC AEC aktif.',
-              severity: 'info',
-            },
-          ],
-        },
-        {
-          id: 'card-contract-actions',
-          type: 'action_list',
-          title: 'Önerilen Sonraki Adımlar',
-          subtitle: 'Bağlamsal Eylemler',
-          status: 'interactive',
-          actions: [
-            {
-              id: 'send-legal-email',
-              label: 'Hukuk Ekibine Risk Özeti Gönder',
-              tier: 2,
-              tool: 'mail.send_summary',
-              target: 'hukuk@sirket.example',
-            },
-            {
-              id: 'export-markdown-notes',
-              label: 'Özet Notunu Belleğe Kaydet',
-              tier: 1,
-              tool: 'memory.index',
-              target: '/home/user/Notes/Tedarik_Risk_Ozeti.md',
-            },
-          ],
-        },
-        {
-          id: 'card-embedded-evince',
-          type: 'embedded_surface',
-          title: 'Gömülü Uygulama Yüzeyi',
-          subtitle: 'org.gnome.Evince • Çerçevesiz %70',
-          status: 'split',
-          body: 'Geleneksel PDF okuyucu Wayland yüzeyine gömüldü.',
-          actions: [
-            {
-              id: 'surface-immersive',
-              label: 'Tam Ekran (Immersive)',
-              tier: 0,
-              tool: 'surface.command',
-              target: 'immersive',
-            },
-            {
-              id: 'surface-ambient',
-              label: 'Ambient Kanvasa Dön',
-              tier: 0,
-              tool: 'surface.command',
-              target: 'ambient',
-            },
-          ],
+          title: 'Sistem Ajanı Bağlantısı Bekleniyor',
+          subtitle: this.endpoint,
+          status: 'offline',
+          body: 'aios-bridge veya os-agentd servisi henüz yanıt vermiyor. Bağlantı otomatik olarak yeniden deneniyor.',
         },
       ],
     };

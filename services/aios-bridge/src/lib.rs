@@ -121,11 +121,15 @@ impl AiosBridge {
         let niri_socket = std::env::var("NIRI_SOCKET")
             .ok()
             .filter(|s| !s.trim().is_empty());
+        let wayland_display = std::env::var("WAYLAND_DISPLAY")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
 
-        if let (Some(script), Some(_niri_sock)) =
-            (self.config.surface_ctl_script.as_ref(), niri_socket)
+        if let Some(script) = self.config.surface_ctl_script.as_ref()
+            && (niri_socket.is_some() || wayland_display.is_some())
             && script.exists()
         {
+            let backend_mode = if niri_socket.is_some() { "niri" } else { "wayland" };
             match invoke_surface_ctl(script, &cmd).await {
                 Ok(output) => {
                     return JsonRpcResponse::ok(
@@ -133,7 +137,7 @@ impl AiosBridge {
                         json!({
                             "ok": true,
                             "applied": true,
-                            "mode": "niri",
+                            "mode": backend_mode,
                             "command": cmd_json,
                             "output": output,
                         }),

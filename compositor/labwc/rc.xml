@@ -85,8 +85,18 @@
 
   <windowRules>
     <!-- Strip server-side decorations globally for a borderless Liquid Glass canvas -->
-    <windowRule identifier="*" serverDecoration="no">
-      <action name="ToggleDecorations" />
+    <windowRule identifier="*" serverDecoration="no" />
+
+    <!-- Ensure Ambient Shell always spans 100% fullscreen even if layer-shell fallback occurs -->
+    <windowRule identifier="local.aios.AmbientShell" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="100%" height="100%" />
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule title="AIOS Ambient Shell" serverDecoration="no">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="100%" height="100%" />
+      <action name="Maximize" />
     </windowRule>
 
     <!-- Embedded traditional apps placed cleanly in left_70 split layout -->

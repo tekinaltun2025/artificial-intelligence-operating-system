@@ -122,7 +122,7 @@ impl Default for ShellHostConfig {
             dist_dir: PathBuf::from(DEFAULT_DIST_DIR),
             url: None,
             layer: LayerMode::Overlay,
-            exclusive_zone: 0,
+            exclusive_zone: -1,
             check_env: false,
         }
     }

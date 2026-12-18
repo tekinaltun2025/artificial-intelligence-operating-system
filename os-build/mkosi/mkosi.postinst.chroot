@@ -8,12 +8,19 @@ if ! id -u aios >/dev/null 2>&1; then
   useradd -m -s /bin/bash -G audio,video,render,plugdev -p "$PW_HASH" aios || useradd -m -s /bin/bash -p "$PW_HASH" aios
 fi
 
-# Add aios user to sudo and docker groups when those groups exist.
+# Add aios user to sudo and docker groups when those groups exist, and allow non-interactive
+# package installation from the Aether Package Hub without stalling on a hidden TTY password prompt.
 for grp in sudo docker; do
   if getent group "$grp" >/dev/null 2>&1; then
     usermod -aG "$grp" aios 2>/dev/null || true
   fi
 done
+
+mkdir -p /etc/sudoers.d
+cat <<'EOF' > /etc/sudoers.d/aios-nopasswd
+aios ALL=(ALL) NOPASSWD: ALL
+EOF
+chmod 0440 /etc/sudoers.d/aios-nopasswd
 
 # Enable systemd user lingering so AIOS user daemons start cleanly at boot.
 mkdir -p /var/lib/systemd/linger /var/lib/aios/models /etc/systemd/user/default.target.wants

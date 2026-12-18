@@ -193,9 +193,11 @@ for pkg_id in "${PACKAGE_IDS[@]}"; do
   fi
 done
 
+export DEBIAN_FRONTEND=noninteractive
+
 SUDO_PREFIX=()
 if [[ "${EUID}" -ne 0 ]]; then
-  SUDO_PREFIX=(sudo)
+  SUDO_PREFIX=(sudo -n)
 fi
 
 APT_UPDATED=false
