@@ -89,7 +89,8 @@ export const App: React.FC = () => {
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [installedApps, setInstalledApps] = useState<InstalledApp[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'audit' | 'snapshots' | 'jobs' | 'kernel'>('audit');
+  const [settingsTab, setSettingsTab] = useState<'audit' | 'snapshots' | 'jobs' | 'kernel' | 'hardware'>('audit');
+  const [recordingActive, setRecordingActive] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [clockText, setClockText] = useState(() => formatClock(new Date()));
@@ -182,6 +183,10 @@ export const App: React.FC = () => {
         void ipc
           .listInstalledApps()
           .then((apps) => setInstalledApps(apps))
+          .catch(() => undefined);
+        void ipc
+          .getRecordingStatus()
+          .then((rec) => setRecordingActive(Boolean(rec.active)))
           .catch(() => undefined);
       } else {
         setTelemetry(null);
@@ -326,8 +331,35 @@ export const App: React.FC = () => {
 
       if (lower === '/settings' || lower === '/ayarlar') {
         closeAllOverlays();
+        setSettingsTab('audit');
         setSettingsOpen(true);
         setPaletteQuery('');
+        return;
+      }
+      if (lower === '/monitor' || lower === '/monitör' || lower === '/donanim' || lower === '/donanım') {
+        closeAllOverlays();
+        setSettingsTab('hardware');
+        setSettingsOpen(true);
+        setPaletteQuery('');
+        return;
+      }
+      if (lower === '/kayit' || lower === '/kayıt' || lower === '/record') {
+        setPaletteOpen(false);
+        setPaletteQuery('');
+        try {
+          if (recordingActive) {
+            setStatusNotice('Kayıt durduruluyor, Whisper + AI özeti hazırlanıyor...');
+            const res = await ipc.stopRecording();
+            setRecordingActive(false);
+            setStatusNotice(res.summary);
+          } else {
+            const res = await ipc.startRecording('Toplantı', false);
+            setRecordingActive(Boolean(res.active));
+            setStatusNotice(res.summary);
+          }
+        } catch (err) {
+          setStatusNotice(err instanceof Error ? err.message : 'Kayıt işlemi başarısız.');
+        }
         return;
       }
       if (lower === '/packages' || lower === '/paketler') {
@@ -414,7 +446,7 @@ export const App: React.FC = () => {
         setVoiceState('idle');
       }
     },
-    [applyAgentResponse, closeAllOverlays, handleAnalyzeScreen, handleLockScreen, ipc, launchNativeApp],
+    [applyAgentResponse, closeAllOverlays, handleAnalyzeScreen, handleLockScreen, ipc, launchNativeApp, recordingActive],
   );
 
   const handlePttStart = useCallback(() => {
@@ -629,6 +661,7 @@ export const App: React.FC = () => {
           wifiEnabled={wifiEnabled}
           bluetoothConnected={bluetoothConnected}
           activeJobs={telemetry?.active_jobs ?? 0}
+          recordingActive={recordingActive}
           connectionMode={connectionMode}
           quickControlOpen={quickControlOpen}
           settingsOpen={settingsOpen}
@@ -1099,6 +1132,8 @@ export const App: React.FC = () => {
         brightness={brightness}
         volume={volume}
         powerSave={manualPowerSave}
+        recordingActive={recordingActive}
+        onRecordingChange={setRecordingActive}
         onToggleWifi={handleToggleWifi}
         onChangeBrightness={setBrightness}
         onCommitBrightness={handleCommitBrightness}

@@ -17,6 +17,7 @@ interface TopBarProps {
   wifiEnabled: boolean | null;
   bluetoothConnected: boolean | null;
   activeJobs?: number;
+  recordingActive?: boolean;
   connectionMode: ConnectionMode;
   quickControlOpen: boolean;
   settingsOpen: boolean;
@@ -35,6 +36,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   wifiEnabled,
   bluetoothConnected,
   activeJobs = 0,
+  recordingActive = false,
   connectionMode,
   quickControlOpen,
   settingsOpen,
@@ -97,6 +99,24 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className={`live-dot ${connectionMode === 'live' ? 'emerald' : 'amber'}`} />
           <span>{connectionMode === 'live' ? (wakeWordEnabled ? 'Wake-Word Aktif' : 'Ses Hazır') : 'Servis Bağlanıyor'}</span>
         </span>
+        {recordingActive && (
+          <>
+            <span className="topbar-sep" />
+            <button
+              type="button"
+              className="topbar-item"
+              onClick={onToggleQuickControl}
+              title="Toplantı Kaydı Aktif — Durdurmak için tıklayın"
+              style={{ color: '#dc2626', fontWeight: 700 }}
+            >
+              <span
+                className="live-dot"
+                style={{ background: '#dc2626', boxShadow: '0 0 8px rgba(220,38,38,0.65)' }}
+              />
+              <span>KAYIT</span>
+            </button>
+          </>
+        )}
         {activeJobs > 0 && (
           <>
             <span className="topbar-sep" />

@@ -6,11 +6,15 @@ import type {
   AmbientEvent,
   AmbientTriggerRule,
   ApprovalToken,
+  AudioListResult,
   BackgroundJob,
+  BluetoothListResult,
   CardAction,
   CatalogInstallItemResult,
   CatalogInstallResult,
   CatalogPackage,
+  DiskInstallResult,
+  DisplayListResult,
   FsListResult,
   InstalledApp,
   IpcNotificationMethod,
@@ -25,11 +29,16 @@ import type {
   MemorySearchHit,
   MemorySearchResponse,
   MemoryStats,
+  PhysicalDisk,
+  RecordingStatusResult,
+  RecordingStopResult,
   ScreenAnalysisResult,
   SemanticViewResult,
   SnapshotInfo,
   SurfaceCommand,
+  SystemMetricsResult,
   SystemTelemetry,
+  VaultEntry,
   VoiceModelStatus,
   VoiceModelsFetchResult,
   VoiceStateNotificationParams,
@@ -429,10 +438,15 @@ export class AiosIpcClient {
         method === 'agent.install_catalog' ||
         method === 'agent.fetch_voice_models' ||
         method === 'agent.create_snapshot' ||
-        method === 'agent.restore_snapshot'
+        method === 'agent.restore_snapshot' ||
+        method === 'agent.disk_install'
           ? 600_000
-          : method === 'agent.analyze_screen' || method === 'agent.wifi_connect'
-            ? 30_000
+          : method === 'agent.analyze_screen' ||
+              method === 'agent.wifi_connect' ||
+              method === 'agent.bt_list' ||
+              method === 'agent.bt_connect' ||
+              method === 'agent.recording_stop'
+            ? 45_000
             : 15_000;
       return new Promise<R>((resolve, reject) => {
         const timer = window.setTimeout(() => {
@@ -670,6 +684,101 @@ export class AiosIpcClient {
       return result.slice(0, limit);
     }
     return (result?.hits ?? []).slice(0, limit);
+  }
+
+  async listBluetooth(rescan = false): Promise<BluetoothListResult> {
+    return this.call<BluetoothListResult>('agent.bt_list', { rescan });
+  }
+
+  async connectBluetooth(mac: string, connect = true): Promise<{ ok: boolean; summary: string }> {
+    return this.call<{ ok: boolean; summary: string }>('agent.bt_connect', { mac, connect });
+  }
+
+  async listAudioDevices(): Promise<AudioListResult> {
+    return this.call<AudioListResult>('agent.audio_list', {});
+  }
+
+  async setDefaultAudio(id: number): Promise<{ ok: boolean; summary: string }> {
+    return this.call<{ ok: boolean; summary: string }>('agent.audio_set_default', { id });
+  }
+
+  async listDisplays(): Promise<DisplayListResult> {
+    return this.call<DisplayListResult>('agent.display_list', {});
+  }
+
+  async applyDisplay(
+    output: string,
+    opts: { scale?: number; mode?: string },
+  ): Promise<{ ok: boolean; summary: string }> {
+    return this.call<{ ok: boolean; summary: string }>('agent.display_apply', {
+      output,
+      ...(opts.scale !== undefined ? { scale: opts.scale } : {}),
+      ...(opts.mode ? { mode: opts.mode } : {}),
+    });
+  }
+
+  async setNightLight(
+    enabled: boolean,
+    tempK = 4000,
+  ): Promise<{ ok: boolean; night_light_active: boolean; summary: string }> {
+    return this.call<{ ok: boolean; night_light_active: boolean; summary: string }>(
+      'agent.night_light',
+      { enabled, temp_k: tempK },
+    );
+  }
+
+  async getSystemMetrics(): Promise<SystemMetricsResult> {
+    return this.call<SystemMetricsResult>('agent.system_metrics', {});
+  }
+
+  async unloadLocalLlms(): Promise<{ ok: boolean; unloaded: string[]; summary: string }> {
+    return this.call<{ ok: boolean; unloaded: string[]; summary: string }>('agent.unload_llm', {});
+  }
+
+  async getRecordingStatus(): Promise<RecordingStatusResult> {
+    return this.call<RecordingStatusResult>('agent.recording_status', {});
+  }
+
+  async startRecording(
+    label = 'Toplantı',
+    recordScreen = false,
+  ): Promise<{ ok: boolean; active: boolean; summary: string }> {
+    return this.call<{ ok: boolean; active: boolean; summary: string }>('agent.recording_start', {
+      label,
+      record_screen: recordScreen,
+    });
+  }
+
+  async stopRecording(): Promise<RecordingStopResult> {
+    return this.call<RecordingStopResult>('agent.recording_stop', {});
+  }
+
+  async listVault(): Promise<VaultEntry[]> {
+    const res = await this.call<{ entries?: VaultEntry[] }>('agent.vault_list', {});
+    return res.entries ?? [];
+  }
+
+  async setVaultSecret(key: string, value: string): Promise<{ ok: boolean; summary: string }> {
+    return this.call<{ ok: boolean; summary: string }>('agent.vault_set', { key, value });
+  }
+
+  async deleteVaultSecret(key: string): Promise<{ ok: boolean }> {
+    return this.call<{ ok: boolean }>('agent.vault_delete', { key });
+  }
+
+  async listDisks(): Promise<PhysicalDisk[]> {
+    const res = await this.call<{ disks?: PhysicalDisk[] }>('agent.disk_list', {});
+    return res.disks ?? [];
+  }
+
+  async installToDisk(params: {
+    target: string;
+    encrypt: boolean;
+    tpm2: boolean;
+    dry_run: boolean;
+    approval_token?: ApprovalToken;
+  }): Promise<DiskInstallResult> {
+    return this.call<DiskInstallResult>('agent.disk_install', params);
   }
 
   private setMode(next: ConnectionMode): void {
@@ -926,8 +1035,51 @@ export class AiosIpcClient {
           summary: 'Sistem servisi (aios-bridge) bağlı değil.',
         } satisfies SemanticViewResult;
 
+      case 'agent.bt_list':
+        return { ok: false, devices: [], error: 'Sistem servisi bağlı değil.' } satisfies BluetoothListResult;
+
+      case 'agent.audio_list':
+        return { ok: false, sinks: [], sources: [], error: 'Sistem servisi bağlı değil.' } satisfies AudioListResult;
+
+      case 'agent.display_list':
+        return { ok: false, outputs: [], night_light_active: false, error: 'Sistem servisi bağlı değil.' } satisfies DisplayListResult;
+
+      case 'agent.system_metrics':
+        return {
+          ok: false,
+          cpu_load_1m: 0,
+          cpu_cores: 1,
+          cpu_temp_c: null,
+          ram_used_mb: 0,
+          ram_total_mb: 0,
+          disk_used_gb: 0,
+          disk_total_gb: 0,
+          gpu_name: null,
+          vram_used_mb: 0,
+          vram_total_mb: 0,
+          loaded_models: [],
+        } satisfies SystemMetricsResult;
+
+      case 'agent.recording_status':
+        return { active: false } satisfies RecordingStatusResult;
+
+      case 'agent.vault_list':
+        return { ok: false, entries: [] };
+
+      case 'agent.disk_list':
+        return { ok: false, disks: [] };
+
+      case 'agent.disk_install':
+        return {
+          ok: false,
+          dry_run: Boolean(params.dry_run),
+          target: String(params.target ?? ''),
+          output: '',
+          summary: 'Sistem servisi (aios-bridge) bağlı değil.',
+        } satisfies DiskInstallResult;
+
       default:
-        return { ok: false };
+        return { ok: false, summary: 'Sistem servisi (aios-bridge) bağlı değil.' };
     }
   }
 

@@ -92,6 +92,8 @@ CLIPBOARD_WATCH_BIN="${OS_BUILD_DIR}/scripts/aios-clipboard-watch.sh"
 SANDBOX_BIN="${OS_BUILD_DIR}/scripts/aether-sandbox.sh"
 SNAPSHOT_BIN="${OS_BUILD_DIR}/scripts/aether-snapshot.sh"
 SEMANTIC_FS_BIN="${OS_BUILD_DIR}/scripts/aether-semantic-fs.sh"
+INSTALL_DISK_BIN="${OS_BUILD_DIR}/scripts/install-to-disk.sh"
+LOGIND_CONF="${OS_BUILD_DIR}/theme/logind/10-aether-laptop.conf"
 PKG_CATALOG="${OS_BUILD_DIR}/catalog/packages.json"
 PKG_INSTALLER="${OS_BUILD_DIR}/scripts/aether-pkg-installer.sh"
 PIPEWIRE_AEC="${OS_BUILD_DIR}/pipewire/99-aios-aec.conf"
@@ -123,6 +125,8 @@ REQUIRED_FILES=(
   "$SANDBOX_BIN"
   "$SNAPSHOT_BIN"
   "$SEMANTIC_FS_BIN"
+  "$INSTALL_DISK_BIN"
+  "$LOGIND_CONF"
   "$PKG_CATALOG"
   "$PKG_INSTALLER"
   "$PIPEWIRE_AEC"
@@ -173,6 +177,8 @@ install -d -m 0755 \
   "${STAGE_ROOT}/etc/apparmor.d" \
   "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d" \
   "${STAGE_ROOT}/etc/greetd" \
+  "${STAGE_ROOT}/etc/systemd/logind.conf.d" \
+  "${STAGE_ROOT}/etc/profile.d" \
   "${STAGE_ROOT}/usr/lib/systemd/user" \
   "${STAGE_ROOT}/usr/lib/sysupdate.d" \
   "${STAGE_ROOT}/etc/gtk-3.0" \
@@ -213,8 +219,17 @@ install -m 0755 "$CLIPBOARD_WATCH_BIN" "${STAGE_ROOT}/opt/aios/bin/aios-clipboar
 install -m 0755 "$SANDBOX_BIN" "${STAGE_ROOT}/opt/aios/bin/aether-sandbox.sh"
 install -m 0755 "$SNAPSHOT_BIN" "${STAGE_ROOT}/opt/aios/bin/aether-snapshot.sh"
 install -m 0755 "$SEMANTIC_FS_BIN" "${STAGE_ROOT}/opt/aios/bin/aether-semantic-fs.sh"
+install -m 0755 "$INSTALL_DISK_BIN" "${STAGE_ROOT}/opt/aios/bin/install-to-disk.sh"
 install -m 0755 "$PKG_INSTALLER" "${STAGE_ROOT}/opt/aios/bin/aether-pkg-installer.sh"
 install -m 0644 "$PKG_CATALOG" "${STAGE_ROOT}/etc/aios/packages.json"
+install -m 0644 "$LOGIND_CONF" "${STAGE_ROOT}/etc/systemd/logind.conf.d/10-aether-laptop.conf"
+cat <<'EOF' > "${STAGE_ROOT}/etc/profile.d/aether-vault-env.sh"
+# Aether AI OS — Source user's 0600 AI Secrets Vault exports if present
+if [ -n "${HOME:-}" ] && [ -r "${HOME}/.config/aios/agent-env.sh" ]; then
+  . "${HOME}/.config/aios/agent-env.sh"
+fi
+EOF
+chmod 0644 "${STAGE_ROOT}/etc/profile.d/aether-vault-env.sh"
 
 # 4. PipeWire WebRTC AEC configuration
 install -m 0644 "$PIPEWIRE_AEC" "${STAGE_ROOT}/etc/pipewire/pipewire.conf.d/99-aios-aec.conf"

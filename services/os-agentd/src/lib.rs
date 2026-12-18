@@ -4,6 +4,7 @@
 pub mod advanced;
 pub mod catalog;
 pub mod dbus_bridge;
+pub mod hardware;
 pub mod kernel;
 pub mod llm;
 pub mod mcp;
@@ -2301,6 +2302,273 @@ async fn dispatch_rpc(daemon: &AgentDaemon, req: JsonRpcRequest) -> JsonRpcRespo
                 Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
                 Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
                 Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Dosya listeleme hatası: {e}"), None),
+            }
+        }
+        "agent.bt_list" => {
+            let rescan = req
+                .params
+                .get("rescan")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match tokio::task::spawn_blocking(move || hardware::bt_list_blocking(rescan)).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Bluetooth tarama hatası: {e}"), None),
+            }
+        }
+        "agent.bt_connect" => {
+            let mac = req
+                .params
+                .get("mac")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let connect = req
+                .params
+                .get("connect")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let policy = Arc::clone(&daemon.policy);
+            match tokio::task::spawn_blocking(move || {
+                hardware::bt_connect_blocking(&policy, &mac, connect)
+            })
+            .await
+            {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Bluetooth bağlantı hatası: {e}"), None),
+            }
+        }
+        "agent.audio_list" => {
+            match tokio::task::spawn_blocking(hardware::audio_list_blocking).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Ses aygıtı listesi hatası: {e}"), None),
+            }
+        }
+        "agent.audio_set_default" => {
+            let Some(node_id) = req.params.get("id").and_then(|v| v.as_u64()).map(|n| n as u32) else {
+                return JsonRpcResponse::err(req.id, -32602, "Geçerli ses düğümü id zorunludur", None);
+            };
+            match tokio::task::spawn_blocking(move || hardware::audio_set_default_blocking(node_id))
+                .await
+            {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Ses aygıtı seçme hatası: {e}"), None),
+            }
+        }
+        "agent.display_list" => {
+            match tokio::task::spawn_blocking(hardware::display_list_blocking).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Ekran listeleme hatası: {e}"), None),
+            }
+        }
+        "agent.display_apply" => {
+            let output = req
+                .params
+                .get("output")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let scale = req.params.get("scale").and_then(|v| v.as_f64());
+            let mode = req
+                .params
+                .get("mode")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            match tokio::task::spawn_blocking(move || {
+                hardware::display_apply_blocking(&output, scale, mode.as_deref())
+            })
+            .await
+            {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Ekran ayarı hatası: {e}"), None),
+            }
+        }
+        "agent.night_light" => {
+            let enabled = req
+                .params
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let temp_k = req
+                .params
+                .get("temp_k")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(4000) as u32;
+            match tokio::task::spawn_blocking(move || {
+                hardware::night_light_toggle_blocking(enabled, temp_k)
+            })
+            .await
+            {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Gece ışığı hatası: {e}"), None),
+            }
+        }
+        "agent.system_metrics" => {
+            let metrics = hardware::system_metrics_live().await;
+            JsonRpcResponse::ok(req.id, metrics)
+        }
+        "agent.unload_llm" => {
+            let res = hardware::unload_local_llms().await;
+            JsonRpcResponse::ok(req.id, res)
+        }
+        "agent.recording_status" => {
+            match tokio::task::spawn_blocking(hardware::recording_status_blocking).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Kayıt durumu hatası: {e}"), None),
+            }
+        }
+        "agent.recording_start" => {
+            let label = req
+                .params
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Toplantı")
+                .to_string();
+            let record_screen = req
+                .params
+                .get("record_screen")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match tokio::task::spawn_blocking(move || {
+                hardware::recording_start_blocking(&label, record_screen)
+            })
+            .await
+            {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Kayıt başlatma hatası: {e}"), None),
+            }
+        }
+        "agent.recording_stop" => {
+            let cfg = daemon.get_config();
+            let job_id = daemon
+                .jobs
+                .start_job("recording_summary", "Toplantı kaydı dökümü ve AI özeti hazırlanıyor");
+            match hardware::recording_stop_and_summarize(&cfg).await {
+                Ok(v) => {
+                    let summary = v
+                        .get("summary")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("Kayıt tamamlandı");
+                    daemon.jobs.finish_job(&job_id, true, summary);
+                    JsonRpcResponse::ok(req.id, v)
+                }
+                Err((code, msg)) => {
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, code, msg, None)
+                }
+            }
+        }
+        "agent.vault_list" => {
+            match tokio::task::spawn_blocking(hardware::vault_list_blocking).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Sır kasası okuma hatası: {e}"), None),
+            }
+        }
+        "agent.vault_set" => {
+            let key = req
+                .params
+                .get("key")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let value = req
+                .params
+                .get("value")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            match tokio::task::spawn_blocking(move || hardware::vault_set_blocking(&key, &value))
+                .await
+            {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Sır kasası yazma hatası: {e}"), None),
+            }
+        }
+        "agent.vault_delete" => {
+            let key = req
+                .params
+                .get("key")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            match tokio::task::spawn_blocking(move || hardware::vault_delete_blocking(&key)).await {
+                Ok(Ok(v)) => JsonRpcResponse::ok(req.id, v),
+                Ok(Err((code, msg))) => JsonRpcResponse::err(req.id, code, msg, None),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Sır kasası silme hatası: {e}"), None),
+            }
+        }
+        "agent.disk_list" => {
+            match tokio::task::spawn_blocking(hardware::disk_list_blocking).await {
+                Ok(v) => JsonRpcResponse::ok(req.id, v),
+                Err(e) => JsonRpcResponse::err(req.id, -32603, format!("Disk listeleme hatası: {e}"), None),
+            }
+        }
+        "agent.disk_install" => {
+            let target = req
+                .params
+                .get("target")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let encrypt = req
+                .params
+                .get("encrypt")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let tpm2 = req
+                .params
+                .get("tpm2")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let dry_run = req
+                .params
+                .get("dry_run")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let approval_token: Option<ApprovalToken> = req
+                .params
+                .get("approval_token")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok());
+            let policy = Arc::clone(&daemon.policy);
+            let job_id = daemon.jobs.start_job(
+                "disk_install",
+                if dry_run {
+                    format!("Disk kurulum planı: {target}")
+                } else {
+                    format!("Diske kalıcı kurulum: {target}")
+                },
+            );
+            match tokio::task::spawn_blocking(move || {
+                hardware::disk_install_blocking(
+                    &policy,
+                    &target,
+                    encrypt,
+                    tpm2,
+                    dry_run,
+                    approval_token.as_ref(),
+                )
+            })
+            .await
+            {
+                Ok(Ok(v)) => {
+                    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+                    let summary = v.get("summary").and_then(|s| s.as_str()).unwrap_or("Tamamlandı");
+                    daemon.jobs.finish_job(&job_id, ok, summary);
+                    JsonRpcResponse::ok(req.id, v)
+                }
+                Ok(Err((code, msg))) => {
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, code, msg, None)
+                }
+                Err(e) => {
+                    let msg = format!("Disk kurulumu hatası: {e}");
+                    daemon.jobs.finish_job(&job_id, false, &msg);
+                    JsonRpcResponse::err(req.id, -32603, msg, None)
+                }
             }
         }
         other => JsonRpcResponse::err(req.id, -32601, format!("Method not found: {other}"), None),

@@ -319,6 +319,109 @@ export interface VoiceModelsFetchResult {
   summary: string;
 }
 
+export interface BluetoothDevice {
+  mac: string;
+  name: string;
+  connected: boolean;
+}
+
+export interface BluetoothListResult {
+  ok: boolean;
+  devices: BluetoothDevice[];
+  error?: string;
+}
+
+export interface AudioNode {
+  id: number;
+  name: string;
+  is_default: boolean;
+}
+
+export interface AudioListResult {
+  ok: boolean;
+  sinks: AudioNode[];
+  sources: AudioNode[];
+  error?: string;
+}
+
+export interface DisplayOutput {
+  name: string;
+  description: string;
+  enabled: boolean;
+  scale: number;
+  current_mode: string;
+  modes: string[];
+}
+
+export interface DisplayListResult {
+  ok: boolean;
+  outputs: DisplayOutput[];
+  night_light_active: boolean;
+  error?: string;
+}
+
+export interface LoadedLlmModel {
+  name: string;
+  size_mb: number;
+  size_vram_mb: number;
+}
+
+export interface SystemMetricsResult {
+  ok: boolean;
+  cpu_load_1m: number;
+  cpu_cores: number;
+  cpu_temp_c: number | null;
+  ram_used_mb: number;
+  ram_total_mb: number;
+  disk_used_gb: number;
+  disk_total_gb: number;
+  gpu_name: string | null;
+  vram_used_mb: number;
+  vram_total_mb: number;
+  loaded_models: LoadedLlmModel[];
+}
+
+export interface RecordingStatusResult {
+  active: boolean;
+  id?: string;
+  label?: string;
+  started_at?: string;
+  audio_path?: string;
+  video_path?: string | null;
+}
+
+export interface RecordingStopResult {
+  ok: boolean;
+  active: boolean;
+  note_path?: string;
+  has_transcript?: boolean;
+  has_summary?: boolean;
+  summary: string;
+}
+
+export interface VaultEntry {
+  key: string;
+  masked: string;
+}
+
+export interface PhysicalDisk {
+  name: string;
+  path: string;
+  size_gb: number;
+  model: string;
+  transport: string;
+  removable: boolean;
+  is_running_os_disk: boolean;
+}
+
+export interface DiskInstallResult {
+  ok: boolean;
+  dry_run: boolean;
+  target: string;
+  output: string;
+  summary: string;
+}
+
 export type IpcRequestMethod =
   | 'voice.ptt_start'
   | 'voice.ptt_stop'
@@ -359,6 +462,23 @@ export type IpcRequestMethod =
   | 'agent.recall'
   | 'agent.list_installed_apps'
   | 'agent.fs_list'
+  | 'agent.bt_list'
+  | 'agent.bt_connect'
+  | 'agent.audio_list'
+  | 'agent.audio_set_default'
+  | 'agent.display_list'
+  | 'agent.display_apply'
+  | 'agent.night_light'
+  | 'agent.system_metrics'
+  | 'agent.unload_llm'
+  | 'agent.recording_status'
+  | 'agent.recording_start'
+  | 'agent.recording_stop'
+  | 'agent.vault_list'
+  | 'agent.vault_set'
+  | 'agent.vault_delete'
+  | 'agent.disk_list'
+  | 'agent.disk_install'
   | 'memory.index'
   | 'memory.search'
   | 'memory.stats'

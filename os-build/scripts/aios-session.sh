@@ -22,6 +22,12 @@ export AIOS_SURFACE_CTL="/opt/aios/bin/surface-ctl.sh"
 
 mkdir -p "${AIOS_RUN_DIR}"
 
+# Export user's 0600 AI Secrets Vault into session environment for installed coding agents
+if [[ -r "${HOME}/.config/aios/agent-env.sh" ]]; then
+  # shellcheck disable=SC1091
+  . "${HOME}/.config/aios/agent-env.sh"
+fi
+
 # Start core user daemons via systemd --user if available, else launch directly in background
 if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
   systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP GTK_THEME AIOS_RUN_DIR AIOS_AGENT_SOCK AIOS_VOICED_SOCK AIOS_MEMORY_SOCK AIOS_BRIDGE_ADDR AIOS_SURFACE_CTL 2>/dev/null || true

@@ -76,6 +76,8 @@ impl PolicyEngine {
             "cookies.sqlite",
             "Login Data",
             "/etc/shadow",
+            "secrets-vault.json",
+            "agent-env.sh",
         ];
 
         // Collapse repeated slashes and normalize backslashes so `/etc//shadow` cannot bypass checks.
@@ -120,7 +122,7 @@ impl PolicyEngine {
         {
             RiskTier::Tier1Confirm
         } else {
-            // Tier 2: files.delete, mail.send, system.sudo, system.os_update, and unknown sensitive actions.
+            // Tier 2: files.delete, mail.send, system.sudo, system.os_update, system.disk_install, and unknown sensitive actions.
             RiskTier::Tier2ExplicitAuth
         }
     }

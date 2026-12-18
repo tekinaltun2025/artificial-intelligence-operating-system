@@ -6,12 +6,16 @@ import type {
   AmbientEvent,
   AmbientTriggerRule,
   BackgroundJob,
+  DisplayOutput,
   KernelStats,
   McpServerEntry,
   MemoryStats,
+  PhysicalDisk,
   PolicyAuditEventParams,
   SnapshotInfo,
+  SystemMetricsResult,
   SystemTelemetry,
+  VaultEntry,
 } from '../types/protocol';
 import { IconCheck, IconDownload, IconLock, IconSearch, IconUndo } from './Icons';
 
@@ -20,7 +24,7 @@ interface SettingsAuditViewProps {
   connectionMode: ConnectionMode;
   telemetry: SystemTelemetry | null;
   auditEvents: PolicyAuditEventParams[];
-  initialTab?: 'audit' | 'snapshots' | 'jobs' | 'kernel';
+  initialTab?: 'audit' | 'snapshots' | 'jobs' | 'kernel' | 'hardware';
   powerSave: boolean;
   liquidGlassEnabled: boolean;
   onTogglePowerSave: (v: boolean) => void;
@@ -76,9 +80,23 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   const [llmTestMsg, setLlmTestMsg] = useState<string | null>(null);
   const [fetchingModels, setFetchingModels] = useState(false);
 
-  const [rightTab, setRightTab] = useState<'audit' | 'snapshots' | 'jobs' | 'kernel'>(initialTab);
+  const [rightTab, setRightTab] = useState<'audit' | 'snapshots' | 'jobs' | 'kernel' | 'hardware'>(initialTab);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'tier2' | 'denied'>('all');
+
+  const [metrics, setMetrics] = useState<SystemMetricsResult | null>(null);
+  const [unloadingLlm, setUnloadingLlm] = useState(false);
+  const [displays, setDisplays] = useState<DisplayOutput[]>([]);
+  const [nightLightActive, setNightLightActive] = useState(false);
+  const [vaultEntries, setVaultEntries] = useState<VaultEntry[]>([]);
+  const [vaultKey, setVaultKey] = useState('OPENAI_API_KEY');
+  const [vaultVal, setVaultVal] = useState('');
+  const [disks, setDisks] = useState<PhysicalDisk[]>([]);
+  const [selectedDisk, setSelectedDisk] = useState('');
+  const [diskEncrypt, setDiskEncrypt] = useState(true);
+  const [diskTpm2, setDiskTpm2] = useState(false);
+  const [diskBusy, setDiskBusy] = useState(false);
+  const [diskOutput, setDiskOutput] = useState<string | null>(null);
 
   const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
@@ -97,6 +115,73 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   const [mcpServers, setMcpServers] = useState<McpServerEntry[]>([]);
   const [mcpName, setMcpName] = useState('');
   const [mcpEndpoint, setMcpEndpoint] = useState('');
+
+  const loadHardwareData = useCallback(async () => {
+    try {
+      const [m, d, v, dk] = await Promise.all([
+        ipc.getSystemMetrics().catch(() => null),
+        ipc.listDisplays().catch(() => null),
+        ipc.listVault().catch(() => []),
+        ipc.listDisks().catch(() => []),
+      ]);
+      if (m) setMetrics(m);
+      if (d) {
+        setDisplays(d.outputs ?? []);
+        setNightLightActive(Boolean(d.night_light_active));
+      }
+      setVaultEntries(v);
+      setDisks(dk);
+      setSelectedDisk((prev) => {
+        if (prev && dk.some((x) => x.path === prev)) return prev;
+        const firstSafe = dk.find((x) => !x.is_running_os_disk);
+        return firstSafe?.path ?? '';
+      });
+    } catch {
+      // ignore offline
+    }
+  }, [ipc]);
+
+  useEffect(() => {
+    if (rightTab !== 'hardware' || connectionMode !== 'live') return;
+    void loadHardwareData();
+    const id = window.setInterval(() => {
+      void ipc.getSystemMetrics().then((m) => setMetrics(m)).catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [rightTab, connectionMode, ipc, loadHardwareData]);
+
+  const handleDiskInstall = async (dryRun: boolean) => {
+    if (!selectedDisk || diskBusy) return;
+    setDiskBusy(true);
+    setDiskOutput(null);
+    try {
+      let approvalToken;
+      if (!dryRun) {
+        approvalToken = await ipc.requestApprovalToken({
+          id: 'disk-install',
+          label: 'Diske Kalıcı Kurulum',
+          tier: 2,
+          tool: 'system.disk_install',
+          target: selectedDisk,
+        });
+      }
+      const res = await ipc.installToDisk({
+        target: selectedDisk,
+        encrypt: diskEncrypt,
+        tpm2: diskTpm2,
+        dry_run: dryRun,
+        approval_token: approvalToken,
+      });
+      setDiskOutput(res.output || res.summary);
+      onStatusNotice(res.summary);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Disk kurulum hatası.';
+      setDiskOutput(msg);
+      onStatusNotice(msg);
+    } finally {
+      setDiskBusy(false);
+    }
+  };
 
   const loadAuxData = useCallback(async () => {
     try {
@@ -533,6 +618,16 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
               >
                 AIOS Çekirdek
               </button>
+              <button
+                type="button"
+                className={`audit-filter-btn ${rightTab === 'hardware' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setRightTab('hardware');
+                  void loadHardwareData();
+                }}
+              >
+                Donanım &amp; Sistem
+              </button>
             </div>
           </div>
 
@@ -933,6 +1028,329 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                       </button>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {rightTab === 'hardware' && (
+              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* 1. Live System & Local LLM Resource Monitor */}
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <span className="kicker-text">CANLI SİSTEM &amp; YEREL LLM MONİTÖRÜ</span>
+                    <button
+                      type="button"
+                      className="audit-filter-btn"
+                      style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                      disabled={unloadingLlm || connectionMode !== 'live'}
+                      onClick={() => {
+                        setUnloadingLlm(true);
+                        void ipc
+                          .unloadLocalLlms()
+                          .then((r) => {
+                            onStatusNotice(r.summary);
+                            return ipc.getSystemMetrics().then(setMetrics);
+                          })
+                          .finally(() => setUnloadingLlm(false));
+                      }}
+                    >
+                      {unloadingLlm ? 'Boşaltılıyor...' : 'Belleği Boşalt / Modeli Kapat'}
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
+                    <div className="card-item">
+                      <div className="kicker-text" style={{ fontSize: 10 }}>CPU YÜK / ISI</div>
+                      <div style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>
+                        {metrics ? `${metrics.cpu_load_1m.toFixed(2)} / ${metrics.cpu_cores}c` : '—'}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        {metrics?.cpu_temp_c !== null && metrics?.cpu_temp_c !== undefined
+                          ? `${metrics.cpu_temp_c}°C`
+                          : 'Isı sensörü yok'}
+                      </div>
+                    </div>
+
+                    <div className="card-item">
+                      <div className="kicker-text" style={{ fontSize: 10 }}>RAM</div>
+                      <div style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>
+                        {metrics && metrics.ram_total_mb > 0
+                          ? `${(metrics.ram_used_mb / 1024).toFixed(1)} / ${(metrics.ram_total_mb / 1024).toFixed(1)} GB`
+                          : '—'}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        {metrics && metrics.ram_total_mb > 0
+                          ? `%${Math.round((metrics.ram_used_mb / metrics.ram_total_mb) * 100)} kullanımda`
+                          : ''}
+                      </div>
+                    </div>
+
+                    <div className="card-item">
+                      <div className="kicker-text" style={{ fontSize: 10 }}>DİSK (/)</div>
+                      <div style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>
+                        {metrics && metrics.disk_total_gb > 0
+                          ? `${metrics.disk_used_gb} / ${metrics.disk_total_gb} GB`
+                          : '—'}
+                      </div>
+                    </div>
+
+                    <div className="card-item">
+                      <div className="kicker-text" style={{ fontSize: 10 }}>GPU / VRAM</div>
+                      <div style={{ fontSize: 14, fontWeight: 700, marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {metrics?.gpu_name
+                          ? `${metrics.vram_used_mb}/${metrics.vram_total_mb} MB`
+                          : 'Entegre / Yok'}
+                      </div>
+                      {metrics?.gpu_name && (
+                        <div style={{ fontSize: 11, color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {metrics.gpu_name}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {metrics && metrics.loaded_models.length > 0 && (
+                    <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {metrics.loaded_models.map((m) => (
+                        <span key={m.name} className="pkg-method-chip">
+                          Aktif LLM: {m.name} ({m.size_mb} MB RAM / {m.size_vram_mb} MB VRAM)
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Multi-Monitor (wlr-randr) & Night Light */}
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <span className="kicker-text">ÇOKLU MONİTÖR &amp; HİDPİ (WLR-RANDR)</span>
+                    <button
+                      type="button"
+                      className={`audit-filter-btn ${nightLightActive ? 'is-active' : ''}`}
+                      style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                      onClick={() => {
+                        void ipc.setNightLight(!nightLightActive, 4000).then((r) => {
+                          setNightLightActive(Boolean(r.night_light_active));
+                          onStatusNotice(r.summary);
+                        });
+                      }}
+                    >
+                      Gece Işığı: {nightLightActive ? 'Açık' : 'Kapalı'}
+                    </button>
+                  </div>
+                  {displays.length === 0 ? (
+                    <div style={{ fontSize: 12, color: '#64748b' }}>
+                      Aktif Wayland ekran çıkışı algılanmadı (wlr-randr yalnızca canlı Wayland oturumunda çalışır).
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {displays.map((out) => (
+                        <div key={out.name} className="card-item" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 700 }}>{out.name} {out.description ? `· ${out.description}` : ''}</div>
+                            <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                              Mod: {out.current_mode || 'otomatik'} · Ölçek: {out.scale.toFixed(2)}x
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {[1.0, 1.25, 1.5, 2.0].map((sc) => (
+                              <button
+                                key={sc}
+                                type="button"
+                                className={`audit-filter-btn ${Math.abs(out.scale - sc) < 0.05 ? 'is-active' : ''}`}
+                                style={{ height: 26, padding: '0 8px', fontSize: 11 }}
+                                onClick={() => {
+                                  void ipc.applyDisplay(out.name, { scale: sc }).then((r) => {
+                                    onStatusNotice(r.summary);
+                                    void loadHardwareData();
+                                  });
+                                }}
+                              >
+                                {sc}x
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. AI Secrets Vault (0600) */}
+                <div>
+                  <div className="kicker-text" style={{ marginBottom: 6 }}>
+                    AI SIR KASASI (0600 · AJAN ORTAM DEĞİŞKENLERİ)
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                    {['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GITHUB_TOKEN'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className={`audit-filter-btn ${vaultKey === preset ? 'is-active' : ''}`}
+                        style={{ height: 24, padding: '0 8px', fontSize: 10.5 }}
+                        onClick={() => setVaultKey(preset)}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    style={{ display: 'flex', gap: 8, marginBottom: 8 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!vaultKey.trim() || !vaultVal.trim()) return;
+                      void ipc.setVaultSecret(vaultKey.trim(), vaultVal.trim()).then((r) => {
+                        onStatusNotice(r.summary);
+                        setVaultVal('');
+                        void loadHardwareData();
+                      });
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="settings-input mono"
+                      style={{ width: 175 }}
+                      value={vaultKey}
+                      onChange={(e) => setVaultKey(e.target.value.toUpperCase())}
+                      placeholder="ANAHTAR_ADI"
+                    />
+                    <input
+                      type="password"
+                      className="settings-input mono"
+                      value={vaultVal}
+                      onChange={(e) => setVaultVal(e.target.value)}
+                      placeholder="sk-..."
+                    />
+                    <button type="submit" className="btn-dark-pill" style={{ height: 36, padding: '0 14px', fontSize: 12, flexShrink: 0 }}>
+                      Kasaya Ekle
+                    </button>
+                  </form>
+                  {vaultEntries.length === 0 ? (
+                    <div style={{ fontSize: 12, color: '#64748b' }}>
+                      Henüz kasada kayıtlı API anahtarı yok. Kaydedilen anahtarlar <code>~/.config/aios/agent-env.sh</code> (0600) üzerinden tüm kurulu kodlama ajanlarına aktarılır ve LLM/memoryd erişimine kapalıdır.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {vaultEntries.map((entry) => (
+                        <div key={entry.key} className="card-item" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <div className="mono" style={{ fontSize: 12 }}>
+                            <strong>{entry.key}</strong> = <span style={{ color: '#64748b' }}>{entry.masked}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="audit-filter-btn"
+                            style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                            onClick={() => void ipc.deleteVaultSecret(entry.key).then(() => void loadHardwareData())}
+                          >
+                            Sil
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 4. Bare-Metal Disk Installer GUI (Tier 2 Signed) */}
+                <div>
+                  <div className="kicker-text" style={{ marginBottom: 8 }}>
+                    DİSKE KALICI KURULUM (NVME / SATA · TIER 2 İMZALI)
+                  </div>
+                  {disks.length === 0 ? (
+                    <div style={{ fontSize: 12, color: '#64748b' }}>Fiziksel disk bulunamadı (lsblk).</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {disks.map((d) => (
+                          <label
+                            key={d.path}
+                            className="card-item"
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              opacity: d.is_running_os_disk ? 0.65 : 1,
+                              cursor: d.is_running_os_disk ? 'not-allowed' : 'pointer',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                              <input
+                                type="radio"
+                                name="install-disk"
+                                value={d.path}
+                                disabled={d.is_running_os_disk}
+                                checked={selectedDisk === d.path}
+                                onChange={() => setSelectedDisk(d.path)}
+                              />
+                              <strong className="mono">{d.path}</strong>
+                              <span>{d.model}</span>
+                            </span>
+                            <span style={{ fontSize: 11.5, color: '#475569' }}>
+                              {d.size_gb} GB {d.transport ? `· ${d.transport.toUpperCase()}` : ''}
+                              {d.is_running_os_disk ? ' (Çalışan OS Diski)' : ''}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 16, fontSize: 12.5, color: '#334155' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={diskEncrypt} onChange={(e) => setDiskEncrypt(e.target.checked)} />
+                          <span>LUKS2 Disk Şifreleme</span>
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={diskTpm2}
+                            onChange={(e) => {
+                              setDiskTpm2(e.target.checked);
+                              if (e.target.checked) setDiskEncrypt(true);
+                            }}
+                          />
+                          <span>TPM2 Otomatik Kilit Açma</span>
+                        </label>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn-white-pill"
+                          style={{ height: 36, padding: '0 14px', fontSize: 12.5, border: '1px solid #cbd5e1' }}
+                          disabled={!selectedDisk || diskBusy || connectionMode !== 'live'}
+                          onClick={() => void handleDiskInstall(true)}
+                        >
+                          Planı Kontrol Et (Dry-Run)
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-amber-cta"
+                          style={{ height: 36, padding: '0 16px', fontSize: 12.5 }}
+                          disabled={!selectedDisk || diskBusy || connectionMode !== 'live'}
+                          onClick={() => void handleDiskInstall(false)}
+                        >
+                          {diskBusy ? 'İşleniyor...' : 'Aether OS’u Diske Kur (Tier 2)'}
+                        </button>
+                      </div>
+
+                      {diskOutput && (
+                        <pre
+                          className="mono"
+                          style={{
+                            fontSize: 11,
+                            background: '#f8fafc',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: 10,
+                            padding: 10,
+                            maxHeight: 160,
+                            overflowY: 'auto',
+                            whiteSpace: 'pre-wrap',
+                            margin: 0,
+                          }}
+                        >
+                          {diskOutput}
+                        </pre>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

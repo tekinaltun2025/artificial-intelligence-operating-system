@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
-import type { SystemTelemetry, WifiNetwork } from '../types/protocol';
+import type {
+  AudioNode,
+  BluetoothDevice,
+  SystemTelemetry,
+  WifiNetwork,
+} from '../types/protocol';
 import {
   IconBattery,
   IconBluetooth,
   IconCheck,
   IconCpu,
   IconLock,
+  IconMic,
   IconSun,
   IconVolume,
   IconWifi,
@@ -20,6 +26,8 @@ interface QuickControlPopoverProps {
   brightness: number;
   volume: number;
   powerSave: boolean;
+  recordingActive: boolean;
+  onRecordingChange: (active: boolean) => void;
   onToggleWifi: () => void;
   onChangeBrightness: (v: number) => void;
   onCommitBrightness: (v: number) => void;
@@ -40,6 +48,8 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
   brightness,
   volume,
   powerSave,
+  recordingActive,
+  onRecordingChange,
   onToggleWifi,
   onChangeBrightness,
   onCommitBrightness,
@@ -56,6 +66,17 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
   const [selectedSsid, setSelectedSsid] = useState<string | null>(null);
   const [wifiPassword, setWifiPassword] = useState('');
   const [connectingSsid, setConnectingSsid] = useState<string | null>(null);
+
+  const [btDevices, setBtDevices] = useState<BluetoothDevice[]>([]);
+  const [btScanning, setBtScanning] = useState(false);
+  const [btBusyMac, setBtBusyMac] = useState<string | null>(null);
+
+  const [audioSinks, setAudioSinks] = useState<AudioNode[]>([]);
+  const [audioSources, setAudioSources] = useState<AudioNode[]>([]);
+
+  const [nightLight, setNightLight] = useState(false);
+  const [recordScreen, setRecordScreen] = useState(false);
+  const [recBusy, setRecBusy] = useState(false);
 
   const runWifiScan = useCallback(async () => {
     if (connectionMode !== 'live') return;
@@ -74,10 +95,100 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
     }
   }, [connectionMode, ipc]);
 
+  const loadHardwareQuickState = useCallback(async () => {
+    if (connectionMode !== 'live') return;
+    const [bt, audio, disp, rec] = await Promise.all([
+      ipc.listBluetooth(false).catch(() => null),
+      ipc.listAudioDevices().catch(() => null),
+      ipc.listDisplays().catch(() => null),
+      ipc.getRecordingStatus().catch(() => null),
+    ]);
+    if (bt?.devices) setBtDevices(bt.devices);
+    if (audio) {
+      setAudioSinks(audio.sinks ?? []);
+      setAudioSources(audio.sources ?? []);
+    }
+    if (disp) setNightLight(Boolean(disp.night_light_active));
+    if (rec) onRecordingChange(Boolean(rec.active));
+  }, [connectionMode, ipc, onRecordingChange]);
+
   useEffect(() => {
     if (!open || connectionMode !== 'live') return;
     void runWifiScan();
-  }, [open, connectionMode, runWifiScan]);
+    void loadHardwareQuickState();
+  }, [open, connectionMode, runWifiScan, loadHardwareQuickState]);
+
+  const handleBtScan = async () => {
+    setBtScanning(true);
+    try {
+      const res = await ipc.listBluetooth(true);
+      setBtDevices(res.devices ?? []);
+      if (res.error) onStatusNotice(res.error);
+    } finally {
+      setBtScanning(false);
+    }
+  };
+
+  const handleBtToggle = async (dev: BluetoothDevice) => {
+    setBtBusyMac(dev.mac);
+    try {
+      const res = await ipc.connectBluetooth(dev.mac, !dev.connected);
+      onStatusNotice(res.summary);
+      onRefreshTelemetry();
+      const refreshed = await ipc.listBluetooth(false).catch(() => null);
+      if (refreshed?.devices) setBtDevices(refreshed.devices);
+    } catch (err) {
+      onStatusNotice(err instanceof Error ? err.message : 'Bluetooth işlemi başarısız.');
+    } finally {
+      setBtBusyMac(null);
+    }
+  };
+
+  const handleAudioSwitch = async (id: number) => {
+    try {
+      const res = await ipc.setDefaultAudio(id);
+      onStatusNotice(res.summary);
+      const refreshed = await ipc.listAudioDevices().catch(() => null);
+      if (refreshed) {
+        setAudioSinks(refreshed.sinks ?? []);
+        setAudioSources(refreshed.sources ?? []);
+      }
+    } catch (err) {
+      onStatusNotice(err instanceof Error ? err.message : 'Ses aygıtı değiştirilemedi.');
+    }
+  };
+
+  const handleToggleNightLight = async () => {
+    const next = !nightLight;
+    try {
+      const res = await ipc.setNightLight(next, 4000);
+      setNightLight(Boolean(res.night_light_active));
+      onStatusNotice(res.summary);
+    } catch (err) {
+      onStatusNotice(err instanceof Error ? err.message : 'Gece ışığı değiştirilemedi.');
+    }
+  };
+
+  const handleToggleRecording = async () => {
+    if (recBusy) return;
+    setRecBusy(true);
+    try {
+      if (recordingActive) {
+        onStatusNotice('Kayıt durduruluyor, Whisper + AI özeti hazırlanıyor...');
+        const res = await ipc.stopRecording();
+        onRecordingChange(false);
+        onStatusNotice(res.summary);
+      } else {
+        const res = await ipc.startRecording('Toplantı', recordScreen);
+        onRecordingChange(Boolean(res.active));
+        onStatusNotice(res.summary);
+      }
+    } catch (err) {
+      onStatusNotice(err instanceof Error ? err.message : 'Kayıt işlemi başarısız.');
+    } finally {
+      setRecBusy(false);
+    }
+  };
 
   if (!open) return null;
 
@@ -238,15 +349,120 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
           )}
 
           <div className="settings-row-divider" />
-          <div className="quick-net-row" style={{ padding: '4px 6px' }}>
-            <span className="quick-net-left">
-              <IconBluetooth size={14} />
-              <span>Bluetooth</span>
-            </span>
-            <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
-              {btConnected === null ? '—' : btConnected ? 'Bağlı' : 'Bağlı cihaz yok'}
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 2px 0' }}>
+            <span className="quick-sec-label">BLUETOOTH ({btConnected ? 'BAĞLI' : btDevices.length})</span>
+            <button
+              type="button"
+              className="audit-filter-btn"
+              style={{ height: 22, padding: '0 8px', fontSize: 10.5 }}
+              disabled={btScanning || connectionMode !== 'live'}
+              onClick={() => void handleBtScan()}
+            >
+              {btScanning ? 'Taranıyor...' : 'Tara'}
+            </button>
           </div>
+          {btDevices.length === 0 ? (
+            <div style={{ fontSize: 11.5, color: '#64748b', padding: '2px 6px' }}>
+              {btConnected ? 'Cihaz bağlı' : 'Eşleşmiş veya yakın Bluetooth cihazı yok.'}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 112, overflowY: 'auto' }}>
+              {btDevices.slice(0, 6).map((dev) => (
+                <button
+                  key={dev.mac}
+                  type="button"
+                  className={`quick-net-row ${dev.connected ? 'is-active' : ''}`}
+                  style={{ width: '100%' }}
+                  disabled={btBusyMac === dev.mac}
+                  onClick={() => void handleBtToggle(dev)}
+                >
+                  <span className="quick-net-left" style={{ minWidth: 0 }}>
+                    <IconBluetooth size={13} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {dev.name}
+                    </span>
+                  </span>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: dev.connected ? '#059669' : '#475569', flexShrink: 0 }}>
+                    {btBusyMac === dev.mac ? '...' : dev.connected ? 'Bağlı' : 'Bağlan'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* PipeWire Audio Output / Input Switcher */}
+        {(audioSinks.length > 0 || audioSources.length > 0) && (
+          <div className="quick-white-box">
+            <div className="quick-sec-label">SES ÇIKIŞI &amp; MİKROFON (PIPEWIRE)</div>
+            {audioSinks.map((sink) => (
+              <button
+                key={`sink-${sink.id}`}
+                type="button"
+                className={`quick-net-row ${sink.is_default ? 'is-active' : ''}`}
+                style={{ width: '100%' }}
+                onClick={() => void handleAudioSwitch(sink.id)}
+              >
+                <span className="quick-net-left" style={{ minWidth: 0 }}>
+                  <IconVolume size={13} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {sink.name}
+                  </span>
+                </span>
+                {sink.is_default && <IconCheck size={12} />}
+              </button>
+            ))}
+            {audioSources.map((src) => (
+              <button
+                key={`src-${src.id}`}
+                type="button"
+                className={`quick-net-row ${src.is_default ? 'is-active' : ''}`}
+                style={{ width: '100%' }}
+                onClick={() => void handleAudioSwitch(src.id)}
+              >
+                <span className="quick-net-left" style={{ minWidth: 0 }}>
+                  <IconMic size={13} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {src.name}
+                  </span>
+                </span>
+                {src.is_default && <IconCheck size={12} />}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Meeting & Lecture Recorder + Auto Turkish AI Summary */}
+        <div className="quick-white-box">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="quick-sec-label">TOPLANTI KAYDI &amp; AI ÖZET</span>
+            {recordingActive && (
+              <span style={{ fontSize: 11, fontWeight: 700, color: '#dc2626' }}>● KAYITTA</span>
+            )}
+          </div>
+          {!recordingActive && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#475569', padding: '0 2px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={recordScreen}
+                onChange={(e) => setRecordScreen(e.target.checked)}
+              />
+              <span>Ekran videosunu da kaydet (wf-recorder)</span>
+            </label>
+          )}
+          <button
+            type="button"
+            className={recordingActive ? 'btn-amber-cta' : 'btn-dark-pill'}
+            style={{ height: 34, justifyContent: 'center', fontSize: 12.5, width: '100%' }}
+            disabled={recBusy || connectionMode !== 'live'}
+            onClick={() => void handleToggleRecording()}
+          >
+            {recBusy
+              ? 'İşleniyor...'
+              : recordingActive
+                ? 'Kaydı Durdur & Türkçe Özetle'
+                : 'Toplantı Kaydını Başlat'}
+          </button>
         </div>
 
         {/* Real Battery & Hardware Status */}
@@ -333,6 +549,19 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               style={{ ['--val' as string]: `${volume}%` }}
               aria-label="Ses düzeyi"
             />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>Gece Işığı (4000K)</span>
+            <button
+              type="button"
+              className={`toggle-switch ${nightLight ? 'is-on' : ''}`}
+              onClick={() => void handleToggleNightLight()}
+              role="switch"
+              aria-checked={nightLight}
+              disabled={connectionMode !== 'live'}
+            >
+              <span className="toggle-thumb" />
+            </button>
           </div>
         </div>
 

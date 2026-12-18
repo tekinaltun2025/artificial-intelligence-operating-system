@@ -13,6 +13,8 @@ profile opt.aios.bin.memoryd /opt/aios/bin/memoryd flags=(attach_disconnected) {
   deny /**/.aws/** rwklmx,
   deny /**/.env rwklmx,
   deny /**/.env.* rwklmx,
+  deny /**/secrets-vault.json rwklmx,
+  deny /**/agent-env.sh rwklmx,
   deny /**/keyrings/** rwklmx,
   deny /etc/shadow rwklmx,
   deny /etc/gshadow rwklmx,

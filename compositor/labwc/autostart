@@ -11,6 +11,12 @@ if [ -x /opt/aios/bin/aios-clipboard-watch.sh ]; then
   /opt/aios/bin/aios-clipboard-watch.sh >/dev/null 2>&1 &
 fi
 
+if command -v swayidle >/dev/null 2>&1 && [ -x /opt/aios/bin/surface-ctl.sh ]; then
+  swayidle -w \
+    timeout 600 '/opt/aios/bin/surface-ctl.sh lock' \
+    before-sleep '/opt/aios/bin/surface-ctl.sh lock' >/dev/null 2>&1 &
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
   systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP GTK_THEME >/dev/null 2>&1 || true
   systemctl --user restart aios-bridge.service >/dev/null 2>&1 &
