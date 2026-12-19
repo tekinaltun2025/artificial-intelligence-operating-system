@@ -121,31 +121,28 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   const [mcpName, setMcpName] = useState('');
   const [mcpEndpoint, setMcpEndpoint] = useState('');
 
-  const loadHardwareData = useCallback(async () => {
-    try {
-      const [m, d, v, dk, hw] = await Promise.all([
-        ipc.getSystemMetrics().catch(() => null),
-        ipc.listDisplays().catch(() => null),
-        ipc.listVault().catch(() => []),
-        ipc.listDisks().catch(() => []),
-        ipc.getHardwareInfo().catch(() => null),
-      ]);
-      if (m) setMetrics(m);
-      if (d) {
+  const loadHardwareData = useCallback(() => {
+    void ipc.getSystemMetrics().then((m) => setMetrics(m)).catch(() => undefined);
+    void ipc
+      .listDisplays()
+      .then((d) => {
         setDisplays(d.outputs ?? []);
         setNightLightActive(Boolean(d.night_light_active));
-      }
-      setVaultEntries(v);
-      setDisks(dk);
-      if (hw) setHwInfo(hw);
-      setSelectedDisk((prev) => {
-        if (prev && dk.some((x) => x.path === prev)) return prev;
-        const firstSafe = dk.find((x) => !x.is_running_os_disk);
-        return firstSafe?.path ?? '';
-      });
-    } catch {
-      // ignore offline
-    }
+      })
+      .catch(() => undefined);
+    void ipc.listVault().then((v) => setVaultEntries(v)).catch(() => undefined);
+    void ipc
+      .listDisks()
+      .then((dk) => {
+        setDisks(dk);
+        setSelectedDisk((prev) => {
+          if (prev && dk.some((x) => x.path === prev)) return prev;
+          const firstSafe = dk.find((x) => !x.is_running_os_disk);
+          return firstSafe?.path ?? '';
+        });
+      })
+      .catch(() => undefined);
+    void ipc.getHardwareInfo().then((hw) => setHwInfo(hw)).catch(() => undefined);
   }, [ipc]);
 
   useEffect(() => {

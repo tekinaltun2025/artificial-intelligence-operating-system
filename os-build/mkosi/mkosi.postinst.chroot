@@ -67,7 +67,7 @@ done
 
 # Remove legacy Ubuntu MOTD scripts and write clean Aether AI OS banner.
 rm -rf /etc/update-motd.d/* 2>/dev/null || true
-printf 'Welcome to Aether AI-Native Laptop OS 0.1 (Liquid Glass + Wayland)\n' > /etc/motd
+printf 'Welcome to Aether AI-Native Laptop OS 1.0.8 (Liquid Glass + Wayland)\n' > /etc/motd
 
 # Verify native GTK4/Wayland layer-shell and Aether compositor binary linkage inside the target image ABI!
 if [[ -x /opt/aios/bin/aios-shell-host ]]; then

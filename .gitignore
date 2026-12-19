@@ -6,15 +6,29 @@
 node_modules/
 shell/ai-shell/dist/
 shell/ai-shell/.vite/
+shell/ai-shell/tsconfig.tsbuildinfo
 
-# Runtime & OS build artifacts
+# Runtime & OS build artifacts (OS images are published separately via GitHub Releases)
 *.sock
 *.log
 *.jsonl
 *.iso
 *.raw
+*.img
+*.img.gz
+*.img.zst
+*.img.xz
+*.sha256
+os-build/mkosi/build/
 os-build/mkosi/mkosi.output/
 os-build/mkosi/mkosi.cache/
+os-build/staging/
+
+# Local screenshot scratch folders (curated screenshots live in docs/screenshots/)
+docs/reference-12-screens/
+docs/screenshots-built-12/
+docs/screenshots-light/
+docs/screenshots-liquid-glass/
 
 # Secrets & local env
 .env

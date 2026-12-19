@@ -334,27 +334,28 @@ impl AiosBridge {
 
             match msg {
                 Message::Text(text) => {
-                    let resp = match serde_json::from_str::<JsonRpcRequest>(text.trim()) {
-                        Ok(req) => self.route_request(&req).await,
-                        Err(err) => JsonRpcResponse::err(
-                            "",
-                            -32700,
-                            format!("Parse error: {err}"),
-                            None,
-                        ),
-                    };
+                    let bridge = Arc::clone(&self);
+                    let tx = out_tx.clone();
+                    tokio::spawn(async move {
+                        let resp = match serde_json::from_str::<JsonRpcRequest>(text.trim()) {
+                            Ok(req) => bridge.route_request(&req).await,
+                            Err(err) => JsonRpcResponse::err(
+                                "",
+                                -32700,
+                                format!("Parse error: {err}"),
+                                None,
+                            ),
+                        };
 
-                    let payload = match serde_json::to_string(&resp) {
-                        Ok(s) => s,
-                        Err(err) => {
-                            warn!(error = %err, "failed to serialize JsonRpcResponse");
-                            continue;
+                        match serde_json::to_string(&resp) {
+                            Ok(payload) => {
+                                let _ = tx.send(Message::text(payload)).await;
+                            }
+                            Err(err) => {
+                                warn!(error = %err, "failed to serialize JsonRpcResponse");
+                            }
                         }
-                    };
-
-                    if out_tx.send(Message::text(payload)).await.is_err() {
-                        break;
-                    }
+                    });
                 }
                 Message::Ping(payload) => {
                     if out_tx.send(Message::Pong(payload)).await.is_err() {
