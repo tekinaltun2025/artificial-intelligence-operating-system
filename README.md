@@ -1,85 +1,84 @@
 # Aether AI OS (`v1.0.8`)
 
-**Yapay zeka odaklı, saf Wayland + Light Liquid Glass tasarımlı, yerel öncelikli ve güvenlik katmanlı dizüstü işletim sistemi.**
+**An AI-native, pure-Wayland, Light Liquid Glass laptop operating system — local-first, voice-capable, security-hardened, and built with Rust + GTK4 + Ubuntu 26.04 Minimal.**
 
 [![Release](https://img.shields.io/badge/release-v1.0.8-0284c7?style=for-the-badge)](https://github.com/tekinaltun2025/artificial-intelligence-operating-system/releases/tag/v1.0.8)
 [![OS Base](https://img.shields.io/badge/Ubuntu-26.04%20Minimal%20(Linux%207.0)-E95420?style=for-the-badge)](https://ubuntu.com)
 [![Core](https://img.shields.io/badge/Core-Rust%20%2B%20GTK4%20%2B%20Wayland-0f172a?style=for-the-badge)](https://www.rust-lang.org)
-[![Security](https://img.shields.io/badge/Security-AppArmor%20%2B%20Tier--2%20HMAC%20%2B%20bwrap-059669?style=for-the-badge)](#güvenlik-mimarisi)
+[![Security](https://img.shields.io/badge/Security-AppArmor%20%2B%20Tier--2%20HMAC%20%2B%20bwrap-059669?style=for-the-badge)](#security-architecture)
 
-> **Depo Düzeni — Kod ve İşletim Sistemi İmajı Ayrıdır:**
-> * **Kaynak Kodlar:** Bu Git deposunda (`main` dalı) yalnızca Rust servisleri, React/TypeScript arayüzü, AppArmor profilleri, kompozitör yapılandırmaları ve `mkosi` imaj tarifleri bulunur.
-> * **Önyüklenebilir İşletim Sistemi İmajları (Sürümlü):** Derlenmiş, USB'ye yazdırılabilir fiziksel laptop disk imajları ve SHA-256 doğrulama dosyaları ayrı olarak **[GitHub Releases](https://github.com/tekinaltun2025/artificial-intelligence-operating-system/releases)** altında sürümlü (`v1.0.8`, ...) yayınlanır.
-
----
-
-## Ekran Görüntüleri (`v1.0.8` — Light Liquid Glass)
-
-| Ana Masaüstü Yüzeyi (Ambient Canvas) | Canlı AI Copilot Yan Çekmecesi (`Alt+Space`) |
-| :---: | :---: |
-| ![Ana Masaüstü](docs/screenshots/01-ambient-desktop.png) | ![AI Copilot](docs/screenshots/02-ai-copilot-drawer.png) |
-
-| Komut Paleti & Anlamsal Arama (`Ctrl+K`) | Hızlı Sistem Denetimi (Wi-Fi, BT, PipeWire, Kayıt) |
-| :---: | :---: |
-| ![Komut Paleti](docs/screenshots/03-command-palette.png) | ![Hızlı Denetim](docs/screenshots/04-quick-system-control.png) |
-
-| 37 Paketlik AI & Modern Uygulama Merkezi | Ayarlar — Ayrıntılı Donanım, Sürücü & Disk Kurulumu |
-| :---: | :---: |
-| ![Paket Merkezi](docs/screenshots/05-package-hub.png) | ![Donanım ve Sistem Ayarları](docs/screenshots/06-settings-hardware-suite.png) |
-
-| AIOS Çekirdek Paneli (Zamanlayıcı, A2A, MCP, Tetikleyiciler) | Modern Dosya & Anlamsal Klasör Gezgini |
-| :---: | :---: |
-| ![AIOS Çekirdek](docs/screenshots/07-settings-aios-kernel.png) | ![Dosya Gezgini](docs/screenshots/08-files-semantic-explorer.png) |
+> **Repository Layout — Source Code and OS Images Are Kept Separate:**
+> * **Source Code (`main` branch):** Contains only the Rust core daemons, React/TypeScript AI-Shell, AppArmor confinement profiles, Wayland compositor configs, and declarative `mkosi` image recipes.
+> * **Bootable Laptop OS Images (Versioned):** Pre-built, USB-flashable x86_64 disk images and SHA-256 checksums are published separately under **[GitHub Releases](https://github.com/tekinaltun2025/artificial-intelligence-operating-system/releases)** (`v1.0.8`, ...).
 
 ---
 
-## İşletim Sistemi İmajını İndir & USB'ye Yazdır (`v1.0.8`)
+## Screenshots (`v1.0.8` — Light Liquid Glass)
 
-Hazır önyüklenebilir dizüstü disk imajını **[Releases → v1.0.8](https://github.com/tekinaltun2025/artificial-intelligence-operating-system/releases/tag/v1.0.8)** sayfasından indirebilirsiniz.
+| Ambient Desktop Surface | Live AI Copilot Side Drawer (`Alt+Space`) |
+| :---: | :---: |
+| ![Ambient Desktop](docs/screenshots/01-ambient-desktop.png) | ![AI Copilot](docs/screenshots/02-ai-copilot-drawer.png) |
 
-### 1. Bütünlük Doğrulama (SHA-256)
+| Command Palette & Semantic Search (`Ctrl+K`) | Quick System Control (Wi-Fi, BT, PipeWire, Recorder) |
+| :---: | :---: |
+| ![Command Palette](docs/screenshots/03-command-palette.png) | ![Quick System Control](docs/screenshots/04-quick-system-control.png) |
+
+| 37-Package AI & Modern Apps Hub | Settings — Detailed Hardware, Drivers & Disk Installer |
+| :---: | :---: |
+| ![Package Hub](docs/screenshots/05-package-hub.png) | ![Hardware and System Settings](docs/screenshots/06-settings-hardware-suite.png) |
+
+| AIOS Kernel Console (Scheduler, A2A, MCP, Triggers) | Modern Files & Semantic Folders Explorer |
+| :---: | :---: |
+| ![AIOS Kernel](docs/screenshots/07-settings-aios-kernel.png) | ![Files Explorer](docs/screenshots/08-files-semantic-explorer.png) |
+
+---
+
+## Download & Flash Bootable OS Image (`v1.0.8`)
+
+Download the latest bootable x86_64 laptop disk image from **[Releases → v1.0.8](https://github.com/tekinaltun2025/artificial-intelligence-operating-system/releases/tag/v1.0.8)**.
+
+### 1. Verify Integrity (SHA-256)
 ```bash
 sha256sum -c aether-aios-v1.0.8-laptop-x86_64.img.zst.sha256
 ```
-*(Eğer release parçalara bölünmüşse önce tek satırda birleştirin: `cat aether-aios-v1.0.8-laptop-x86_64.img.zst.part-* > aether-aios-v1.0.8-laptop-x86_64.img.zst`)*
 
-### 2. USB Belleğe Yazdırma
+### 2. Flash to a USB Drive (8 GB+ recommended)
 * **Linux (`dd` + `zstd`):**
   ```bash
   zstdcat aether-aios-v1.0.8-laptop-x86_64.img.zst | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
   ```
 * **Windows / macOS / Linux (GUI):**
-  1. `.img.zst` dosyasını çıkarın (`zstd -d aether-aios-v1.0.8-laptop-x86_64.img.zst` veya 7-Zip / PeaZip).
-  2. **Balena Etcher** veya **Rufus** ile çıkan `.img` dosyasını en az 8 GB'lık bir USB belleğe yazdırın.
-* **BIOS / UEFI Ayarları:** UEFI boot modunu açın, Secure Boot'u devre dışı bırakın ve USB'den başlatın.
-* **Varsayılan Oturum Bilgisi:** Kullanıcı `aios` · Parola `aios` (`greetd` grafiksel Wayland oturumu otomatik açılır; kilit ekranında gerçek Linux PAM parolası kullanılır).
-* **Kalıcı NVMe/SATA Kurulum:** Canlı USB'den açtıktan sonra **Ayarlar → Donanım & Sistem → Diske Kalıcı Kurulum** bölümünden hedef diski seçip LUKS2 şifreleme + TPM2 otomatik kilit açma seçenekleriyle **Dry-Run** plan kontrolü yapabilir ve **Tier 2 imzalı** kalıcı kurulum başlatabilirsiniz.
+  1. Decompress the `.img.zst` archive (`zstd -d aether-aios-v1.0.8-laptop-x86_64.img.zst`, 7-Zip, or PeaZip).
+  2. Flash the extracted `.img` file to a USB drive using **Balena Etcher** or **Rufus**.
+* **BIOS / UEFI Settings:** Enable UEFI boot mode, disable Secure Boot, and boot from the USB drive.
+* **Default Session Credentials:** User `aios` · Password `aios` (`greetd` launches the Wayland graphical session automatically; the lock screen authenticates against real Linux PAM).
+* **Permanent Bare-Metal NVMe/SATA Installation:** Once booted from Live USB, open **Settings → Hardware & System → Bare-Metal Disk Installer**, pick the target drive (the running OS drive is automatically protected), optionally enable **LUKS2 encryption** and **TPM2 auto-unlock**, preview the plan with **Dry-Run**, and execute a **Tier-2 HMAC-signed** install.
 
 ---
 
-## Sistem Mimarisi
+## System Architecture
 
 ```mermaid
 flowchart TB
-  subgraph L4["L4 — Light Liquid Glass Kabuk (Wayland Bottom Layer)"]
+  subgraph L4["L4 — Light Liquid Glass Shell (Wayland Bottom Layer)"]
     SHELL["aios-shell-host (GTK4 + gtk4-layer-shell + WebKitGTK 6.0)"]
     UI["React + TypeScript AI-Shell (Ambient Desktop · Copilot · Files · Package Hub · Settings)"]
   end
 
-  subgraph L3["L3 — IPC Köprüsü & AIOS Çekirdeği (Rust / Tokio)"]
-    BRIDGE["aios-bridge (127.0.0.1:7420 WebSocket ↔ UDS Multiplexer)"]
-    AGENT["os-agentd (Hibrit LLM Router · AIOS Kernel · Hardware · MCP · Vault)"]
-    MEM["memoryd (SQLite FTS5 + Vektör + inotify + Clipboard Watcher)"]
+  subgraph L3["L3 — IPC Bridge & AIOS Kernel (Rust / Tokio)"]
+    BRIDGE["aios-bridge (127.0.0.1:7420 Concurrent WebSocket ↔ UDS Multiplexer)"]
+    AGENT["os-agentd (Hybrid LLM Router · AIOS Kernel · Hardware · MCP · Vault)"]
+    MEM["memoryd (SQLite FTS5 + Vector + inotify + Clipboard Watcher)"]
     VOICE["voiced (PipeWire · VAD · Whisper STT · Piper/espeak-ng TTS · Barge-in)"]
   end
 
-  subgraph L2["L2 — Güvenlik & Politika Katmanı"]
+  subgraph L2["L2 — Security & Policy Enforcement Layer"]
     POLICY["aios-policy (Tier 0/1/2 · HMAC-SHA256 · Intent Firewall · Capability Tokens)"]
-    AA["AppArmor LSM (5 Daemon Profili) + bwrap Sandbox + Undoable Snapshots"]
+    AA["AppArmor LSM (5 Daemon Profiles) + bwrap Sandbox + Undoable Snapshots"]
   end
 
-  subgraph L1["L1/L0 — Compositor & Ubuntu 26.04 Minimal Tabanı"]
-    COMP["labwc (Saf Wayland) + Light Liquid Glass GTK3/GTK4/Electron/Ghostty Teması"]
+  subgraph L1["L1/L0 — Compositor & Ubuntu 26.04 Minimal Base"]
+    COMP["labwc (Pure Wayland) + System-Wide Light Liquid Glass GTK3/GTK4/Electron/Ghostty Theme"]
     SYS["Linux 7.0 · PipeWire/WirePlumber · NetworkManager · BlueZ · CUPS · UPower · TPM2"]
   end
 
@@ -96,120 +95,121 @@ flowchart TB
 
 ---
 
-## Temel Özellikler
+## Core Features
 
-### 1. Yapay Zeka Çekirdeği & Çoklu Ajan Altyapısı
-* **Hibrit Akıllı LLM Yönlendirici:** Tier 0/1 temel sistem komutları LLM gerektirmeden anında yerel çalışır. Karmaşık niyetler yerel **Ollama (`:11434`)** / **`llama-server` (`:8080`)** veya isteğe bağlı bulut OpenAI-uyumlu uç noktasına yönlendirilir. **Air-Gapped Mod** açıkken dış ağa kesinlikle veri çıkmaz.
-* **Sesli Asistan (`voiced`):** Gerçek PipeWire ses yakalama, `Sağ Alt` bas-konuş (PTT), konuşma sırasında anlık kesme (**Barge-in**), pil `%20` altına inince uyandırma kelimesini otomatik duraklatma ve Ayarlar'dan tek tıkla Whisper + Piper Türkçe/İngilizce model indirme (`fetch-models.sh`).
-* **Görsel Ekran Analizi (Vision):** `grim` ile Wayland ekran görüntüsü yakalayıp Vision LLM üzerinden ekrandaki hataları veya içeriği analiz eder (`/ekran`).
-* **Anlamsal Bellek (`memoryd`) & Sanal Klasörler (`~/Semantic/`):** `~/Documents`, `~/Downloads`, `~/Notes`, `~/Projects` klasörlerini (PDF metin çıkarımı dahil) ve Wayland pano geçmişini (`aios-clipboard-watch.sh`) otomatik indeksler. Arama sonuçları tek komutla `~/Semantic/<ad>` altında gerçek sembolik bağlantılara (symlink) dönüştürülür.
-* **AIOS Çekirdek Servisleri:** Ajan Zamanlayıcı & Token Bütçesi, Bağlam Sayfalama/Sıkıştırma, A2A Paylaşılan Görev Tahtası (Blackboard), Harici MCP Sunucu Kayıt Defteri (`http`/`stdio`) ve Proaktif Ambient Tetikleyiciler.
-* **Toplantı & Ders Kaydedici + Otomatik Türkçe AI Özet:** `pw-record` (+ isteğe bağlı `wf-recorder` ekran kaydı) ile kayıt alır; durdurulduğunda `whisper-cli` + aktif LLM kullanarak özet, kararlar ve yapılacaklar listesini `~/Notes/Recordings/` altına Markdown olarak kaydeder.
+### 1. AIOS Kernel & Multi-Agent Runtime
+* **Hybrid Smart LLM Router:** Deterministic Tier 0/1 OS commands execute locally with zero LLM latency. Open-ended requests route to your local **Ollama (`:11434`)** / **`llama-server` (`:8080`)** or an optional OpenAI-compatible cloud endpoint. When **Air-Gapped Mode** is enabled, outbound cloud traffic is strictly blocked at the router layer.
+* **Voice Assistant (`voiced`):** Real PipeWire capture with WebRTC AEC, `Right Alt` Push-to-Talk (PTT), instant **Barge-in** TTS interruption, battery-aware wake-word suspension below 20%, and 1-click Whisper + Piper model downloading from Settings (`fetch-models.sh`).
+* **Vision Screen Analysis:** Captures the active Wayland screen via `grim` and analyzes errors, code, or UI content through a Vision-capable LLM (`/ekran` / `/screen`).
+* **Semantic Memory (`memoryd`) & Virtual Folders (`~/Semantic/`):** Automatically indexes `~/Documents`, `~/Downloads`, `~/Notes`, `~/Projects` (including PDF text extraction) plus Wayland clipboard history (`aios-clipboard-watch.sh`). Any semantic search query can be materialized as a real symlink folder under `~/Semantic/<name>`.
+* **AIOS Kernel Console:** Agent Scheduler with concurrency & token budgets, Context Store paging/compaction, A2A Shared Blackboard for multi-agent messaging, External MCP Server Registry (`http`/`stdio`), and Proactive Ambient Triggers.
+* **Meeting & Lecture Recorder + Auto AI Summary:** Records audio via `pw-record` (plus optional screen video via `wf-recorder`), runs `whisper-cli` transcription and active-LLM summarization on stop, and writes structured Markdown notes to `~/Notes/Recordings/`.
 
-### 2. Ayrıntılı Donanım, Görüntü, Ses & Sistem Ayarları
-Aether OS, hem kendi Light Liquid Glass arayüzünden hızlı kontrol hem de tek tıkla açılan tam kapsamlı Wayland/GTK grafiksel ayar uygulamaları sunar:
-* **Hızlı Denetim Popover'ı:** Gerçek `nmcli` Wi-Fi tarama/bağlanma, `bluetoothctl` cihaz tarama/bağlanma, `wpctl` PipeWire hoparlör/mikrofon seçici, parlaklık & ses kaydırıcıları, `wlsunset` Gece Işığı (4000K) ve canlı Toplantı Kaydı kontrolü.
-* **Ayrıntılı Grafiksel Ayar Uygulamaları (Ayarlar → Donanım & Sistem):**
-  * **Ses Mikseri (`pavucontrol`):** Uygulama bazlı ses seviyeleri, Bluetooth/HDMI profilleri ve giriş/çıkış yönlendirme.
-  * **Ekran & Grafik Yerleşimi (`wdisplays` + `wlr-randr`):** Sürükle-bırak çoklu monitör yerleşimi, çözünürlük, Hz, yön ve `1.0x–2.0x` HiDPI ölçekleme.
-  * **Ağ, VPN & Statik IP (`nm-connection-editor`):** Ethernet, Wi-Fi, WireGuard/OpenVPN, DNS ve Hotspot profilleri.
-  * **Bluetooth Yöneticisi (`blueman-manager`):** Gelişmiş eşleştirme, OBEX dosya aktarımı ve ses profilleri.
-  * **Diskler & SMART (`gnome-disks`) & Disk Kullanımı (`baobab`):** Bölümleme, LUKS, SMART sağlık ve klasör boyut analizi.
-  * **Donanım & Sensör Raporu (`hardinfo2`) & Yazıcılar (`cups` + `system-config-printer`):** PCI/USB/GPU/Vulkan envanteri ve yazıcı yönetimi.
-* **Canlı Sistem & Yerel LLM Monitörü:** 3 saniyede bir gerçek CPU yük/ısı, RAM, Disk, GPU/VRAM ve bellekte yüklü Ollama modellerini gösterir; tek tıkla **"Belleği Boşalt / Modeli Kapat"** sunar.
-* **Güç Profili, Klavye Düzeni & GPU Sürücüleri:** Gerçek `powerprofilesctl` (`Performans / Dengeli / Güç Tasarrufu`), canlı klavye düzeni (`TR / US / DE / GB` — `labwc --reconfigure` + `localectl`) ve `ubuntu-drivers install` ile NVIDIA/ek sürücü kurulumu.
-* **Dizüstü Kilit & Kapak Davranışı:** Gerçek PAM destekli `swaylock`, boşta/uyku öncesi otomatik kilitleyen `swayidle` ve `systemd-logind` kapak kapatma kuralları (pilde uyku, adaptörde kilit).
+### 2. Detailed Hardware, Display, Audio & System Settings
+Aether OS pairs its native Light Liquid Glass controls with a full suite of conflict-free Wayland/GTK graphical system utilities:
+* **Quick Control Popover:** Real `nmcli` Wi-Fi scanning/connection, `bluetoothctl` device scanning/pairing, `wpctl` PipeWire speaker/microphone switcher, brightness & volume sliders, `wlsunset` Night Light (4000K), and live Meeting Recorder controls.
+* **Detailed Graphical System Settings (Settings → Hardware & System):**
+  * **Audio Mixer (`pavucontrol`):** Per-application volume streams, HDMI/Bluetooth codec profiles, and input/output routing.
+  * **Display & Graphics Layout (`wdisplays` + `wlr-randr`):** Visual multi-monitor arrangement, resolution, refresh rate (Hz), rotation, and `1.0x–2.0x` HiDPI scaling.
+  * **Network, VPN & Static IP (`nm-connection-editor`):** Wi-Fi, Ethernet, WireGuard/OpenVPN profiles, DNS, and Hotspot.
+  * **Bluetooth Manager (`blueman-manager`):** Pairing, trusted devices, OBEX file transfer, and audio profiles.
+  * **Disks & SMART (`gnome-disks`) & Disk Usage (`baobab`):** Partitioning, LUKS encryption, SMART health checks, and storage breakdown.
+  * **Hardware & Sensor Inspector (`hardinfo2`) & Printers (`cups` + `system-config-printer`):** Full PCI/USB/GPU/Vulkan inventory and printer discovery.
+* **Live System & Local LLM Resource Monitor:** Polls real CPU load/temperature, RAM, Disk, GPU/VRAM, and loaded Ollama models every 3 seconds with a 1-click **"Unload Local Models / Free Memory"** action.
+* **Power Profiles, Keyboard Layout & GPU Drivers:** Real `powerprofilesctl` (`Performance / Balanced / Power Saver`), live keyboard layout switching (`TR / US / DE / GB` via `labwc --reconfigure` + `localectl`), and 1-click proprietary GPU/hardware driver installation via `ubuntu-drivers install`.
+* **Laptop Power & Lid Behavior:** Native PAM `swaylock`, automatic idle & pre-sleep locking via `swayidle`, and `systemd-logind` lid-close rules (suspend on battery, lock on AC power).
 
-### 3. Güvenlik Mimarisi
-* **3 Katmanlı Politika Motoru (`aios-policy`):**
-  * **Tier 0:** Otomatik yerel işlemler (ses, parlaklık, arama, uygulama açma).
-  * **Tier 1:** Denetim günlüğüne yazılan geri alınabilir işlemler (Wi-Fi/BT bağlantısı, dosya taşıma, paket kurulumu).
-  * **Tier 2:** Dosya silme, e-posta gönderimi ve diske kalıcı kurulum gibi kritik işlemlerde **backend HMAC-SHA256 imzalı** açık onay zorunlu.
-* **Intent Firewall & Capability Token:** Prompt-injection kaynaklı hedef kaymalarını engeller; ajanlara zaman/kullanım ve klasör sınırlı yetki jetonları verir.
-* **AI Sır Kasası (`0600` Vault):** API anahtarlarını (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GITHUB_TOKEN`) `~/.config/aios/secrets-vault.json` ve `agent-env.sh` (`0600`) içinde saklar; oturumdaki kodlama ajanlarına aktarırken **LLM ve `memoryd` erişimine kesinlikle kapalı** tutar.
-* **AppArmor LSM + Bubblewrap (`bwrap`) + Undoable Snapshots:** 5 çekirdek servis sıkı AppArmor profilleriyle sınırlandırılmıştır. `aether-sandbox.sh` ajanları izole çalışma dizininde çalıştırır; `aether-snapshot.sh` dosya silme öncesinde otomatik anlık görüntü alıp tek tıkla geri yükleme sağlar.
-* **Donanım Güvenliği:** Gerçek TPM 2.0 (`/dev/tpmrm0`) ve parmak izi (`fprintd`) algılama + `systemd-sysupdate` A/B kök bölüm desteği.
+### 3. Security Architecture
+* **3-Tier Capability Policy Engine (`aios-policy`):**
+  * **Tier 0 (Autonomous):** Volume, brightness, read-only queries, semantic search, and launching apps.
+  * **Tier 1 (Audited / Undoable):** Wi-Fi/Bluetooth changes, file moves, package installation.
+  * **Tier 2 (Explicit Signed Approval):** File deletion, outbound email, and bare-metal disk installation require a backend **HMAC-SHA256 signed `ApprovalToken`** and are recorded in the live Audit Log.
+* **Intent Firewall & Capability Tokens:** Blocks prompt-injection target drift and issues workspace/network/TTL-scoped capability tokens for coding agents.
+* **AI Secrets Vault (`0600`):** Stores API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GITHUB_TOKEN`) in `~/.config/aios/secrets-vault.json` and exports `~/.config/aios/agent-env.sh` (`0600`) to interactive shells and coding agents while **strictly blocking access from LLMs and `memoryd`**.
+* **AppArmor LSM + Bubblewrap (`bwrap`) + Undoable Snapshots:** All 5 core daemons run under AppArmor profiles. `aether-sandbox.sh` isolates agent workspaces with `bwrap`, and `aether-snapshot.sh` takes automatic pre-delete and on-demand restorable directory snapshots.
+* **Hardware Security:** Real TPM 2.0 (`/dev/tpmrm0`) and fingerprint (`fprintd`) detection plus `systemd-sysupdate` A/B root partition definitions.
 
 ---
 
-## Paket Merkezi — Tek Tıkla Kurulabilen 37 Uygulama
+## Package Hub — 37 One-Click Applications
 
-Tüm paketler [os-build/catalog/packages.json](os-build/catalog/packages.json) üzerinden doğrulanmış gerçek kaynaklardan kurulur ve kurulan masaüstü uygulamaları ana ekrandaki Dinamik Dock'a otomatik eklenir.
+All packages are defined in [os-build/catalog/packages.json](os-build/catalog/packages.json) with live-verified upstream sources. Installed desktop apps automatically appear in the Dynamic Dock on the home canvas.
 
-| Kategori | Uygulamalar |
+| Category | Applications |
 | :--- | :--- |
-| **AI Ajanları & Bilgisayar Kullanımı (13)** | Claude Code, Antigravity (`agy`), OpenCode, OpenAI Codex, Goose AI Agent, Agent TARS (UI-TARS), Browser-Use, Open Interpreter, Screenpipe (OCR Hafıza), Hermes, OpenClaw, Herdr, Claude Code Router |
-| **Modern Wayland Uygulamaları (4)** | Zed AI Editör, Zen Browser, Ghostty Terminal *(ön kurulu)*, Yazi Dosya Yöneticisi |
-| **Yerel LLM, Ses & Kümeleme (11)** | Ollama, Jan (Yerel ChatGPT), AnythingLLM RAG, LM Studio, Open WebUI, Exo GPU Kümesi, Unsloth, openWakeWord, Kokoro-82M TTS, BionicGPT, LiteLLM Router |
-| **Geliştirme & Otomasyon (6)** | n8n AI Otomasyon, VS Code, Google Chrome, Magnitude, GHex, KickSide (Wippy) |
-| **Sistem & Uzak Erişim (3)** | Remmina, GParted, Tailscale |
+| **AI Agents & Computer Use (13)** | Claude Code, Antigravity (`agy`), OpenCode, OpenAI Codex, Goose AI Agent, Agent TARS (UI-TARS), Browser-Use, Open Interpreter, Screenpipe (OCR Memory), Hermes, OpenClaw, Herdr, Claude Code Router |
+| **Modern Wayland Apps (4)** | Zed AI Editor, Zen Browser, Ghostty Terminal *(preinstalled)*, Yazi File Manager |
+| **Local LLM, Voice & Clustering (11)** | Ollama, Jan (Local ChatGPT), AnythingLLM RAG, LM Studio, Open WebUI, Exo GPU Cluster, Unsloth, openWakeWord, Kokoro-82M TTS, BionicGPT, LiteLLM Router |
+| **Development & Automation (6)** | n8n AI Workflow Automation, VS Code, Google Chrome, Magnitude, GHex, KickSide (Wippy) |
+| **System & Remote Access (3)** | Remmina, GParted, Tailscale |
 
 ---
 
-## Klavye Kısayolları & Komutlar
+## Keyboard Shortcuts & Palette Commands
 
-| Kısayol / Komut | İşlev |
+| Shortcut / Command | Action |
 | :--- | :--- |
-| `Ctrl + K` | Komut Paleti & Anlamsal Bellek Araması |
-| `Alt + Space` | Canlı AI Copilot Yan Çekmecesi |
-| `Sağ Alt` (Basılı Tut) | Push-to-Talk (Sesli Komut) |
-| `Ctrl + L` | Ekranı Kilitle (`swaylock` PAM) |
-| `Esc` | Açık katmanı kapat veya konuşan asistanı anında sustur (`barge-in`) |
-| `/ara <sorgu>` · `/hatirla <sorgu>` | `memoryd` belge/pano araması & oturum anısı hatırlama |
-| `/ekran [soru]` | `grim` + Vision LLM görsel ekran analizi |
-| `/kayit` | Toplantı kaydını başlat / durdur & Türkçe AI özeti üret |
-| `/semantic <ad> <sorgu>` | `~/Semantic/<ad>` altında anlamsal sanal klasör oluştur |
-| `/ses` · `/ekranlar` · `/ag` · `/bluetooth` · `/diskler` · `/yazici` · `/monitor` | İlgili ayrıntılı donanım/sistem ayar aracını anında aç |
+| `Ctrl + K` | Open Command Palette & Semantic Memory Search |
+| `Alt + Space` | Toggle Live AI Copilot Side Drawer |
+| `Right Alt` (Hold) | Push-to-Talk Voice Input |
+| `Ctrl + L` | Lock Screen (`swaylock` PAM) |
+| `Esc` | Dismiss overlays or interrupt speaking assistant (`barge-in`) |
+| `/search <query>` · `/recall <query>` | Search `memoryd` documents/clipboard & episodic session recall |
+| `/screen [question]` | Capture screen (`grim`) and analyze via Vision LLM |
+| `/record` | Start/stop meeting recording & generate AI summary |
+| `/semantic <name> <query>` | Materialize a virtual symlink folder in `~/Semantic/<name>` |
+| `/audio` · `/displays` · `/vpn` · `/bluetooth` · `/disks` · `/printer` · `/monitor` | Launch the corresponding detailed hardware/system settings panel |
 
 ---
 
-## Monorepo Yapısı
+## Monorepo Structure
 
 ```text
 ├── crates/
-│   ├── aios-protocol/          # JSON-RPC 2.0, Generative UI kartları ve NDJSON IPC tipleri
-│   └── aios-policy/            # 3 katmanlı güvenlik motoru, HMAC-SHA256, Intent Firewall, CapabilityToken
+│   ├── aios-protocol/          # Typed JSON-RPC 2.0, Generative UI cards, and NDJSON IPC framing
+│   └── aios-policy/            # 3-tier capability PolicyEngine, HMAC-SHA256, Intent Firewall, CapabilityToken
 ├── services/
-│   ├── os-agentd/              # Çekirdek AI ajan servisi, hibrit LLM router, AIOS Kernel, hardware/vault/disk
-│   ├── memoryd/                # SQLite FTS5 + vektör hibrit anlamsal bellek, PDF + inotify + pano indeksleyici
-│   ├── voiced/                 # PipeWire ses hattı, VAD, Whisper STT, Piper/espeak-ng TTS, Barge-in
-│   ├── aios-bridge/            # WebSocket (127.0.0.1:7420) ↔ UDS çoklayıcı
-│   ├── aios-shell-host/        # GTK4 + gtk4-layer-shell + WebKitGTK 6.0 tam ekran kabuk sunucusu
-│   ├── aether-compositor/      # Smithay tabanlı kompozitör çalışma alanı
-│   └── aetherctl/              # Komut satırı yönetim ve tanılama aracı
-├── shell/ai-shell/             # React + TypeScript + Vite Light Liquid Glass masaüstü arayüzü
-├── compositor/                 # labwc / niri yapılandırmaları ve surface-ctl.sh
-├── os-build/                   # mkosi Ubuntu 26.04 imaj tarifleri, AppArmor, systemd, tema, paket kataloğu
-└── docs/                       # Mimari dokümanlar ve v1.0.8 ekran görüntüleri
+│   ├── os-agentd/              # Core OS Agent daemon, hybrid LLM router, AIOS Kernel, hardware/vault/disk
+│   ├── memoryd/                # SQLite FTS5 + vector hybrid semantic memory, PDF + inotify + clipboard indexer
+│   ├── voiced/                 # PipeWire voice pipeline, VAD, Whisper STT, Piper/espeak-ng TTS, Barge-in
+│   ├── aios-bridge/            # Concurrent WebSocket (127.0.0.1:7420) ↔ UDS JSON-RPC multiplexer
+│   ├── aios-shell-host/        # GTK4 + gtk4-layer-shell + WebKitGTK 6.0 fullscreen shell host
+│   ├── aether-compositor/      # Smithay-based compositor workspace
+│   └── aetherctl/              # CLI control and diagnostics utility
+├── shell/ai-shell/             # React + TypeScript + Vite Light Liquid Glass desktop shell
+├── compositor/                 # labwc / niri configurations and surface-ctl.sh
+├── os-build/                   # mkosi Ubuntu 26.04 image recipes, AppArmor, systemd units, theme, package catalog
+└── docs/                       # Technical architecture, Liquid Glass design guide, and v1.0.8 screenshots
 ```
 
 ---
 
-## Kaynaktan Derleme & Geliştirme
+## Build from Source & Development
 
-### 1. Rust Çalışma Alanı ve Testler (94 Birim + E2E Testi)
+### 1. Rust Workspace & Automated Tests (94 Unit + E2E Tests)
 ```bash
 cargo test --workspace
 cargo build --release --workspace
 ```
 
-### 2. Web Kabuğu (`ai-shell`)
+### 2. Web Desktop Shell (`ai-shell`)
 ```bash
 cd shell/ai-shell
 npm ci
 npm run build
 ```
 
-### 3. Fiziksel Dizüstü Disk İmajı Oluşturma (`mkosi`)
+### 3. Build Bootable Physical Laptop OS Image (`mkosi`)
 ```bash
 bash os-build/scripts/build-laptop-image.sh
 ```
-Üretilen disk imajları `os-build/mkosi/build/` dizinine yazılır (Git deposuna eklenmez, sürümlü olarak GitHub Releases üzerinden dağıtılır).
+Generated images are written to `os-build/mkosi/build/` (git-ignored and distributed separately via versioned GitHub Releases).
 
 ---
 
-## Sürüm Geçmişi
+## Documentation & Release History
 
-Ayrıntılı değişiklik günlüğü için [CHANGELOG.md](CHANGELOG.md) dosyasına bakın.
-
-* **`v1.0.8`** — İlk halka açık sürümlü dizüstü işletim sistemi dağıtımı: Light Liquid Glass tam ekran Wayland kabuğu, AIOS Çekirdeği, gerçek PipeWire/Whisper/Piper ses hattı, Vision ekran analizi, 37 paketlik Uygulama Merkezi, ayrıntılı grafiksel sistem ayar araçları (`pavucontrol`, `wdisplays`, `nm-connection-editor`, `blueman`, `gnome-disks`, `baobab`, `hardinfo2`, `cups`, `ubuntu-drivers`), Canlı LLM Monitörü, Toplantı Kaydedici + AI Özet, `0600` AI Sır Kasası ve Tier-2 imzalı Diske Kurulum Sihirbazı.
+* [Technical Architecture & Engineering Guide](docs/architecture.md)
+* [Liquid Glass OS GUI Design Research & Implementation Guide](docs/liquid-glass-design-research.md)
+* [Changelog](CHANGELOG.md)
+* **[Latest Release: `v1.0.8`](https://github.com/tekinaltun2025/artificial-intelligence-operating-system/releases/tag/v1.0.8)**
