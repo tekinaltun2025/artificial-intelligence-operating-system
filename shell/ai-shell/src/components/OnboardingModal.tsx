@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 import {
   DEFAULT_PACKAGE_CATALOG,
   type AiosIpcClient,
@@ -103,12 +104,12 @@ function normalizeCategory(raw: string): string {
 }
 
 const SIDEBAR_CATS = [
-  { id: 'ALL', label: 'Tüm Paketler', icon: IconGrid },
-  { id: 'ai-agents', label: 'AI Ajanları & Otomasyon', icon: IconTerminal },
-  { id: 'modern-apps', label: 'Modern Wayland Uygulamaları', icon: IconPrismLogo },
-  { id: 'local-llm', label: 'Yerel LLM, Ses & Kümeleme', icon: IconCpu },
-  { id: 'dev-tools', label: 'Geliştirme & İş Akışı', icon: IconNetwork },
-  { id: 'system-net', label: 'Sistem & Uzak Erişim', icon: IconSliders },
+  { id: 'ALL', tr: 'Tüm Paketler', en: 'All Packages', icon: IconGrid },
+  { id: 'ai-agents', tr: 'AI Ajanları & Otomasyon', en: 'AI Agents & Automation', icon: IconTerminal },
+  { id: 'modern-apps', tr: 'Modern Wayland Uygulamaları', en: 'Modern Wayland Apps', icon: IconPrismLogo },
+  { id: 'local-llm', tr: 'Yerel LLM, Ses & Kümeleme', en: 'Local LLM, Voice & Clusters', icon: IconCpu },
+  { id: 'dev-tools', tr: 'Geliştirme & İş Akışı', en: 'Development & Workflows', icon: IconNetwork },
+  { id: 'system-net', tr: 'Sistem & Uzak Erişim', en: 'System & Remote Access', icon: IconSliders },
 ];
 
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({
@@ -117,6 +118,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   connectionMode,
   onClose,
 }) => {
+  const { t, locale } = useI18n();
   const [catalog, setCatalog] = useState<CatalogPackage[]>(() =>
     DEFAULT_PACKAGE_CATALOG.map((pkg) => ({ ...pkg })),
   );
@@ -225,8 +227,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   };
 
   const selectedCount = selectedIds.size;
-  const activeCatLabel =
-    SIDEBAR_CATS.find((c) => c.id === activeCategory)?.label ?? activeCategory;
+  const activeCatEntry = SIDEBAR_CATS.find((c) => c.id === activeCategory);
+  const activeCatLabel = activeCatEntry ? t(activeCatEntry.tr, activeCatEntry.en) : activeCategory;
 
   const renderPkgCard = (pkg: CatalogPackage) => {
     const vis = PKG_VISUALS[pkg.id] ?? {
@@ -254,7 +256,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <span className="pkg-method-chip">{pkg.method}</span>
               {pkg.default_selected && (
                 <span className="tier-tag t0" style={{ height: 20, fontSize: 10.5 }}>
-                  Önerilen
+                  {t('Önerilen', 'Recommended')}
                 </span>
               )}
               {resItem && (
@@ -268,10 +270,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   }`}
                 >
                   {resItem.status === 'installed'
-                    ? 'KURULDU'
+                    ? t('KURULDU', 'INSTALLED')
                     : resItem.status === 'simulated'
                       ? 'DRY-RUN'
-                      : 'HATA'}
+                      : t('HATA', 'FAILED')}
                 </span>
               )}
             </div>
@@ -333,10 +335,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   letterSpacing: '-0.025em',
                 }}
               >
-                AI Paket Merkezi
+                {t('AI Paket Merkezi', 'AI Package Hub')}
               </h1>
               <p style={{ fontSize: 13, color: '#475569', marginTop: 4 }}>
-                {catalog.length} paket · {selectedCount} seçili
+                {catalog.length} {t('paket', 'packages')} · {selectedCount} {t('seçili', 'selected')}
               </p>
             </div>
 
@@ -358,7 +360,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
                       <IconComp size={15} />
-                      <span>{cat.label}</span>
+                      <span>{t(cat.tr, cat.en)}</span>
                     </span>
                     <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>
                       {catSel}/{catPkgs.length}
@@ -373,7 +375,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           <div className="rail-white-card" style={{ gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span className="kicker-text" style={{ fontSize: 10.5 }}>
-                KURULUM SERVİSİ
+                {t('KURULUM SERVİSİ', 'INSTALLER SERVICE')}
               </span>
               <span
                 className={`live-dot ${connectionMode === 'live' ? 'emerald' : 'amber'}`}
@@ -383,8 +385,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
             <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
               {connectionMode === 'live'
-                ? 'os-agentd bağlı (gerçek kurulum hazır)'
-                : 'aios-bridge bağlı değil'}
+                ? t('os-agentd bağlı (gerçek kurulum hazır)', 'os-agentd live (ready to install)')
+                : t('aios-bridge bağlı değil', 'aios-bridge offline')}
             </div>
 
             {connectionMode !== 'live' && (
@@ -394,7 +396,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 style={{ height: 32, fontSize: 12, border: '1px solid #e2e8f0' }}
                 onClick={() => ipc.connect()}
               >
-                Yeniden Bağlan
+                {t('Yeniden Bağlan', 'Reconnect')}
               </button>
             )}
 
@@ -406,7 +408,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 onClick={selectRecommended}
                 disabled={installing}
               >
-                Önerilenler
+                {t('Önerilenler', 'Recommended')}
               </button>
               <button
                 type="button"
@@ -415,7 +417,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 onClick={clearSelection}
                 disabled={installing}
               >
-                Temizle
+                {t('Temizle', 'Clear')}
               </button>
             </div>
           </div>
@@ -425,9 +427,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
         <div className="pkg-hub-main">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <div>
-              <div className="kicker-text">{activeCatLabel.toLocaleUpperCase('tr-TR')}</div>
+              <div className="kicker-text">{activeCatLabel.toLocaleUpperCase(locale)}</div>
               <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
-                {visiblePackages.length} uygulama listeleniyor
+                {visiblePackages.length} {t('uygulama listeleniyor', 'apps listed')}
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -438,7 +440,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 onClick={selectVisibleAll}
                 disabled={installing}
               >
-                Tümünü Seç
+                {t('Tümünü Seç', 'Select All')}
               </button>
               <button
                 type="button"
@@ -446,7 +448,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 style={{ height: 32, padding: '0 12px', fontSize: 13, border: '1px solid #e2e8f0' }}
                 onClick={onClose}
                 disabled={installing}
-                aria-label="Kapat"
+                aria-label={t('Kapat', 'Close')}
               >
                 ×
               </button>
@@ -458,8 +460,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <IconShieldAlert size={15} />
                 <span>
-                  Sistem ajanı (<code>aios-bridge</code> / <code>os-agentd</code>) çevrimdışı. Gerçek
-                  paket kurulumu için servisin bağlı olması gerekir.
+                  {t(
+                    'Sistem ajanı (aios-bridge / os-agentd) çevrimdışı. Gerçek paket kurulumu için servisin bağlı olması gerekir.',
+                    'System daemon (aios-bridge / os-agentd) is offline. Live connection is required for real installation.',
+                  )}
                 </span>
               </span>
               <button
@@ -468,7 +472,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 style={{ height: 30, padding: '0 12px', fontSize: 12 }}
                 onClick={() => ipc.connect()}
               >
-                Yeniden Bağlan
+                {t('Yeniden Bağlan', 'Reconnect')}
               </button>
             </div>
           )}
@@ -517,7 +521,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   <span className="toggle-thumb" />
                 </button>
                 <span style={{ fontSize: 12.5, color: '#475569' }}>
-                  Sadece kurulum planını kontrol et
+                  {t('Sadece kurulum planını kontrol et', 'Preview installation plan only')}
                 </span>
               </div>
 
@@ -529,7 +533,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   onClick={onClose}
                   disabled={installing}
                 >
-                  Kapat
+                  {t('Kapat', 'Close')}
                 </button>
                 <button
                   type="button"
@@ -541,10 +545,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   <IconDownload size={15} />
                   <span>
                     {installing
-                      ? 'Kuruluyor...'
+                      ? t('Kuruluyor...', 'Installing...')
                       : dryRun
-                        ? `Seçilen ${selectedCount} Paketi Doğrula`
-                        : `Seçilen ${selectedCount} Paketi Kur`}
+                        ? t(`Seçilen ${selectedCount} Paketi Doğrula`, `Verify ${selectedCount} Selected`)
+                        : t(`Seçilen ${selectedCount} Paketi Kur`, `Install ${selectedCount} Selected`)}
                   </span>
                 </button>
               </div>

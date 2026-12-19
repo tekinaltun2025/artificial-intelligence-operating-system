@@ -356,6 +356,16 @@ pub struct RuntimeConfig {
     pub local_llm_model: String,
     #[serde(default)]
     pub cloud_api_key: Option<String>,
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+fn default_language() -> String {
+    std::env::var("AIOS_LANGUAGE")
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "tr" | "en"))
+        .unwrap_or_else(|| "tr".to_string())
 }
 
 fn default_local_llm_model() -> String {
@@ -375,6 +385,7 @@ impl Default for RuntimeConfig {
             wake_word_enabled: true,
             local_llm_model: default_local_llm_model(),
             cloud_api_key: None,
+            language: default_language(),
         }
     }
 }
@@ -416,6 +427,7 @@ impl RuntimeConfig {
             wake_word_enabled: true,
             local_llm_model: default_local_llm_model(),
             cloud_api_key,
+            language: default_language(),
         }
     }
 
@@ -676,6 +688,21 @@ impl AgentDaemon {
                 }
                 recognized = true;
             }
+            if let Some(v) = obj.get("language") {
+                let s = v
+                    .as_str()
+                    .ok_or_else(|| (-32602, "Invalid `language` string".to_string()))?
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(s.as_str(), "tr" | "en") {
+                    return Err((
+                        -32602,
+                        "Unsupported language (expected 'tr' or 'en')".to_string(),
+                    ));
+                }
+                merged.language = s;
+                recognized = true;
+            }
 
             if !recognized {
                 return Err((
@@ -792,11 +819,13 @@ impl AgentDaemon {
                 false
             };
 
-            let context = if low_battery {
-                Some("power_state.low_battery=true")
+            let ui_lang = self.get_config().language;
+            let context_str = if low_battery {
+                format!("power_state.low_battery=true; preferred_language={ui_lang}")
             } else {
-                None
+                format!("preferred_language={ui_lang}")
             };
+            let context = Some(context_str.as_str());
 
             let llm_result = if low_battery && router.low_battery_local_only() {
                 router

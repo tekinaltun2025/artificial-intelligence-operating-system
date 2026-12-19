@@ -98,6 +98,7 @@ export interface AgentConfig {
   wake_word_enabled: boolean;
   local_llm_model?: string;
   cloud_api_key?: string | null;
+  language?: 'tr' | 'en';
 }
 
 export interface McpToolDef {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useI18n, type UiLanguage } from '../i18n';
 import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
 import type {
   A2AMessage,
@@ -72,6 +73,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
   onStatusNotice,
   onClose,
 }) => {
+  const { lang, setLang, t } = useI18n();
   const [airGapped, setAirGapped] = useState(true);
   const [wakeWordEnabled, setWakeWordEnabled] = useState(true);
   const [localLlmUrl, setLocalLlmUrl] = useState('http://127.0.0.1:8080/v1/chat/completions');
@@ -242,6 +244,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
         local_llm_model: localLlmModel.trim() || 'local-q4',
         cloud_llm_url: cloudLlmUrl.trim() || null,
         cloud_api_key: cloudApiKey.trim() || null,
+        language: lang,
       });
       onConfigSaved(saved);
       onRefreshTelemetry();
@@ -337,31 +340,71 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
         {/* Left Column: Real OS, LLM, Security & Memory Settings */}
         <div className="settings-col" style={{ overflowY: 'auto', paddingRight: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h1 className="settings-h1">Ayarlar</h1>
+            <h1 className="settings-h1">{t('Ayarlar', 'Settings')}</h1>
             <button
               type="button"
               className="btn-white-pill"
               style={{ height: 32, padding: '0 12px', fontSize: 13 }}
               onClick={onClose}
             >
-              Kapat
+              {t('Kapat', 'Close')}
             </button>
+          </div>
+
+          {/* Live Interface & Assistant Language Card */}
+          <div className="settings-card">
+            <div className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
+              {t('DİL / LANGUAGE', 'LANGUAGE / DİL')}
+            </div>
+            <div className="settings-row">
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                  {t('Arayüz & Asistan Dili', 'Interface & Assistant Language')}
+                </div>
+                <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                  {t('Anında uygulanır ve kaydedilir', 'Applied immediately and saved')}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {(['tr', 'en'] as UiLanguage[]).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    className={`audit-filter-btn ${lang === code ? 'is-active' : ''}`}
+                    style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                    onClick={() => {
+                      setLang(code);
+                      if (connectionMode === 'live') {
+                        void ipc.setConfig({ language: code }).catch(() => undefined);
+                      }
+                      onStatusNotice(
+                        code === 'en'
+                          ? 'Language switched to English.'
+                          : 'Arayüz dili Türkçe olarak ayarlandı.',
+                      );
+                    }}
+                  >
+                    {code === 'tr' ? 'Türkçe' : 'English'}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <form className="settings-card" onSubmit={(e) => void handleSaveConfig(e)}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
-                AJAN &amp; LLM YÖNLENDİRİCİ
+                {t('AJAN & LLM YÖNLENDİRİCİ', 'AGENT & LLM ROUTER')}
               </span>
               <span className={`tier-tag ${connectionMode === 'live' ? 't0' : 't2'}`} style={{ fontSize: 10.5 }}>
-                {connectionMode === 'live' ? 'Canlı' : 'Çevrimdışı'}
+                {connectionMode === 'live' ? t('Canlı', 'Live') : t('Çevrimdışı', 'Offline')}
               </span>
             </div>
 
             <div className="settings-row">
               <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Air-Gapped Mod</div>
-                <div style={{ fontSize: 12, color: '#64748b' }}>Yalnızca yerel LLM kullan</div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>{t('Air-Gapped Mod', 'Air-Gapped Mode')}</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>{t('Yalnızca yerel LLM kullan', 'Use local LLM only')}</div>
               </div>
               <button
                 type="button"
@@ -378,8 +421,8 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
             <div className="settings-row">
               <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Wake-Word Dinleme</div>
-                <div style={{ fontSize: 12, color: '#64748b' }}>Pil %20 altına inince durur</div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>{t('Wake-Word Dinleme', 'Wake-Word Listening')}</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>{t('Pil %20 altına inince durur', 'Auto-pauses below 20% battery')}</div>
               </div>
               <button
                 type="button"
@@ -395,7 +438,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
             <div className="settings-row-divider" />
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>Yerel LLM URL</span>
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>{t('Yerel LLM URL', 'Local LLM URL')}</span>
               <input
                 type="url"
                 className="settings-input mono"
@@ -425,7 +468,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
             </div>
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>Yerel Model Adı</span>
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>{t('Yerel Model Adı', 'Local Model Name')}</span>
               <input
                 type="text"
                 className="settings-input mono"
@@ -437,7 +480,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>
-                Bulut LLM URL (Opsiyonel)
+                {t('Bulut LLM URL (Opsiyonel)', 'Cloud LLM URL (Optional)')}
               </span>
               <input
                 type="url"
@@ -451,7 +494,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>
-                Bulut API Anahtarı (0600 korumalı)
+                {t('Bulut API Anahtarı (0600 korumalı)', 'Cloud API Key (0600 protected)')}
               </span>
               <input
                 type="password"
@@ -471,7 +514,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 disabled={saving}
               >
                 <IconCheck size={14} />
-                <span>{saving ? 'Kaydediliyor...' : 'Kaydet'}</span>
+                <span>{saving ? t('Kaydediliyor...', 'Saving...') : t('Kaydet', 'Save')}</span>
               </button>
               <button
                 type="button"
@@ -480,7 +523,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 disabled={testingLlm || connectionMode !== 'live'}
                 onClick={() => void handleTestLlm()}
               >
-                {testingLlm ? '...' : 'Test Et'}
+                {testingLlm ? '...' : t('Test Et', 'Test')}
               </button>
             </div>
 
@@ -494,22 +537,22 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
           {/* Real Semantic Memory & Hardware Security Card */}
           <div className="settings-card">
             <div className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
-              ANLAMSAL BELLEK &amp; DONANIM GÜVENLİĞİ
+              {t('ANLAMSAL BELLEK & DONANIM GÜVENLİĞİ', 'SEMANTIC MEMORY & HARDWARE SECURITY')}
             </div>
 
             <div className="settings-row">
-              <span style={{ fontSize: 13, fontWeight: 600 }}>İndeksli Belge / Pano</span>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>{t('İndeksli Belge / Pano', 'Indexed Docs / Clipboard')}</span>
               <span className="tier-tag t0">
-                {memoryStats ? `${memoryStats.document_count} kayıt` : '—'}
+                {memoryStats ? `${memoryStats.document_count} ${t('kayıt', 'items')}` : '—'}
               </span>
             </div>
 
             <div className="settings-row">
-              <span style={{ fontSize: 13, fontWeight: 600 }}>TPM 2.0 / Biyometrik</span>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>{t('TPM 2.0 / Biyometrik', 'TPM 2.0 / Biometrics')}</span>
               <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
                 {telemetry
-                  ? `${telemetry.tpm2_present ? 'TPM2 Var' : 'TPM2 Yok'} · ${
-                      telemetry.biometric_available ? 'Parmak İzi Var' : 'Parmak İzi Yok'
+                  ? `${telemetry.tpm2_present ? t('TPM2 Var', 'TPM2 OK') : t('TPM2 Yok', 'No TPM2')} · ${
+                      telemetry.biometric_available ? t('Parmak İzi Var', 'Fingerprint OK') : t('Parmak İzi Yok', 'No Fingerprint')
                     }`
                   : '—'}
               </span>
@@ -519,9 +562,11 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
             <div className="settings-row">
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>Whisper &amp; Piper Modelleri</div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{t('Whisper & Piper Modelleri', 'Whisper & Piper Models')}</div>
                 <div style={{ fontSize: 11.5, color: '#64748b' }}>
-                  {telemetry?.voice_models_ready ? 'Kurulu (/var/lib/aios/models)' : 'Henüz indirilmedi'}
+                  {telemetry?.voice_models_ready
+                    ? t('Kurulu (/var/lib/aios/models)', 'Installed (/var/lib/aios/models)')
+                    : t('Henüz indirilmedi', 'Not downloaded yet')}
                 </div>
               </div>
               <button
@@ -532,7 +577,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 onClick={() => void handleFetchVoiceModels()}
               >
                 <IconDownload size={12} />
-                <span>{fetchingModels ? 'İndiriliyor...' : 'İndir'}</span>
+                <span>{fetchingModels ? t('İndiriliyor...', 'Downloading...') : t('İndir', 'Download')}</span>
               </button>
             </div>
 
@@ -543,7 +588,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 style={{ height: 32, fontSize: 12, border: '1px solid #cbd5e1' }}
                 onClick={onOpenPackages}
               >
-                Paket Merkezi&apos;nden Ollama Kur
+                {t("Paket Merkezi'nden Ollama Kur", 'Install Ollama from Package Hub')}
               </button>
             )}
           </div>
@@ -551,10 +596,10 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
           {/* Görünüm ve Güç */}
           <div className="settings-card">
             <div className="kicker-text" style={{ fontSize: 10.5, color: '#64748b' }}>
-              GÖRÜNÜM VE GÜÇ
+              {t('GÖRÜNÜM VE GÜÇ', 'APPEARANCE & POWER')}
             </div>
             <div className="settings-row">
-              <span style={{ fontSize: 13.5, fontWeight: 600 }}>Liquid Glass efektleri</span>
+              <span style={{ fontSize: 13.5, fontWeight: 600 }}>{t('Liquid Glass efektleri', 'Liquid Glass effects')}</span>
               <button
                 type="button"
                 className={`toggle-switch ${liquidGlassEnabled ? 'is-on' : ''}`}
@@ -567,7 +612,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
             </div>
             <div className="settings-row-divider" />
             <div className="settings-row">
-              <span style={{ fontSize: 13.5, fontWeight: 600 }}>Düşük güç modu</span>
+              <span style={{ fontSize: 13.5, fontWeight: 600 }}>{t('Düşük güç modu', 'Low power mode')}</span>
               <button
                 type="button"
                 className={`toggle-switch ${powerSave ? 'is-on' : ''}`}
@@ -590,7 +635,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 className={`audit-filter-btn ${rightTab === 'audit' ? 'is-active' : ''}`}
                 onClick={() => setRightTab('audit')}
               >
-                Denetim Günlüğü ({auditEvents.length})
+                {t('Denetim Günlüğü', 'Audit Log')} ({auditEvents.length})
               </button>
               <button
                 type="button"
@@ -600,7 +645,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                   void loadAuxData();
                 }}
               >
-                Geri Al / Snapshot ({snapshots.length})
+                {t('Geri Al / Snapshot', 'Undo / Snapshots')} ({snapshots.length})
               </button>
               <button
                 type="button"
@@ -610,7 +655,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                   void loadAuxData();
                 }}
               >
-                Görevler ({jobs.length})
+                {t('Görevler', 'Jobs')} ({jobs.length})
               </button>
               <button
                 type="button"
@@ -620,7 +665,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                   void loadAuxData();
                 }}
               >
-                AIOS Çekirdek
+                {t('AIOS Çekirdek', 'AIOS Kernel')}
               </button>
               <button
                 type="button"
@@ -630,7 +675,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                   void loadHardwareData();
                 }}
               >
-                Donanım &amp; Sistem
+                {t('Donanım & Sistem', 'Hardware & System')}
               </button>
             </div>
           </div>
@@ -1041,49 +1086,49 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 {/* 0. Detailed Ubuntu/Wayland System Settings Control Center */}
                 <div>
                   <div className="kicker-text" style={{ marginBottom: 8 }}>
-                    AYRINTILI SİSTEM AYARLARI (GRAFİKSEL ARAÇLAR)
+                    {t('AYRINTILI SİSTEM AYARLARI (GRAFİKSEL ARAÇLAR)', 'DETAILED SYSTEM SETTINGS (GRAPHICAL TOOLS)')}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
                     {[
                       {
                         id: 'pavucontrol',
-                        title: 'Ses Mikseri (PipeWire)',
-                        sub: 'Uygulama sesleri, HDMI/Bluetooth profilleri, giriş/çıkış',
+                        title: t('Ses Mikseri (PipeWire)', 'Audio Mixer (PipeWire)'),
+                        sub: t('Uygulama sesleri, HDMI/Bluetooth profilleri, giriş/çıkış', 'Per-app streams, HDMI/Bluetooth profiles, input/output'),
                       },
                       {
                         id: 'wdisplays',
-                        title: 'Ekran & Grafik Yerleşimi',
-                        sub: 'Çoklu monitör konumu, çözünürlük, Hz, yön ve ölçek',
+                        title: t('Ekran & Grafik Yerleşimi', 'Display & Graphics Layout'),
+                        sub: t('Çoklu monitör konumu, çözünürlük, Hz, yön ve ölçek', 'Multi-monitor layout, resolution, Hz, rotation & scale'),
                       },
                       {
                         id: 'nm-connection-editor',
-                        title: 'Ağ, VPN & Statik IP',
-                        sub: 'Wi-Fi, Ethernet, WireGuard/OpenVPN, DNS, Hotspot',
+                        title: t('Ağ, VPN & Statik IP', 'Network, VPN & Static IP'),
+                        sub: t('Wi-Fi, Ethernet, WireGuard/OpenVPN, DNS, Hotspot', 'Wi-Fi, Ethernet, WireGuard/OpenVPN, DNS & Hotspot'),
                       },
                       {
                         id: 'blueman-manager',
-                        title: 'Bluetooth Yöneticisi',
-                        sub: 'Eşleştirme, güvenilir cihazlar, OBEX dosya, ses profili',
+                        title: t('Bluetooth Yöneticisi', 'Bluetooth Manager'),
+                        sub: t('Eşleştirme, güvenilir cihazlar, OBEX dosya, ses profili', 'Pairing, trusted devices, OBEX file transfer, audio'),
                       },
                       {
                         id: 'gnome-disks',
-                        title: 'Diskler & SMART Sağlık',
-                        sub: 'Bölümleme, LUKS şifreleme, bağlama ve hız testi',
+                        title: t('Diskler & SMART Sağlık', 'Disks & SMART Health'),
+                        sub: t('Bölümleme, LUKS şifreleme, bağlama ve hız testi', 'Partitioning, LUKS encryption, mount & benchmarks'),
                       },
                       {
                         id: 'baobab',
-                        title: 'Disk Kullanım Analizi',
-                        sub: 'Klasör bazlı depolama ve büyük dosya taraması',
+                        title: t('Disk Kullanım Analizi', 'Disk Usage Analyzer'),
+                        sub: t('Klasör bazlı depolama ve büyük dosya taraması', 'Folder storage breakdown and large file scanner'),
                       },
                       {
                         id: 'hardinfo2',
-                        title: 'Donanım & Sensör Raporu',
-                        sub: 'GPU/Vulkan, CPU, PCI/USB aygıtları, ısı ve kıyaslama',
+                        title: t('Donanım & Sensör Raporu', 'Hardware & Sensor Report'),
+                        sub: t('GPU/Vulkan, CPU, PCI/USB aygıtları, ısı ve kıyaslama', 'GPU/Vulkan, CPU, PCI/USB devices, thermals & benchmarks'),
                       },
                       {
                         id: 'system-config-printer',
-                        title: 'Yazıcılar (CUPS)',
-                        sub: 'USB ve yerel ağ yazıcılarını otomatik bul ve yönet',
+                        title: t('Yazıcılar (CUPS)', 'Printers (CUPS)'),
+                        sub: t('USB ve yerel ağ yazıcılarını otomatik bul ve yönet', 'Discover and manage USB and network printers'),
                       },
                     ].map((tool) => (
                       <button
@@ -1109,15 +1154,15 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
                 {/* 0.5 Hardware Power Profile, Keyboard Layout & GPU Drivers */}
                 <div className="card-item" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div className="kicker-text">GÜÇ PROFİLİ, KLAVYE &amp; GPU SÜRÜCÜLERİ</div>
+                  <div className="kicker-text">{t('GÜÇ PROFİLİ, KLAVYE & GPU SÜRÜCÜLERİ', 'POWER PROFILE, KEYBOARD & GPU DRIVERS')}</div>
 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Donanım Güç Profili</span>
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>{t('Donanım Güç Profili', 'Hardware Power Profile')}</span>
                     <div style={{ display: 'flex', gap: 6 }}>
                       {[
-                        { id: 'performance', label: 'Performans' },
-                        { id: 'balanced', label: 'Dengeli' },
-                        { id: 'power-saver', label: 'Güç Tasarrufu' },
+                        { id: 'performance', label: t('Performans', 'Performance') },
+                        { id: 'balanced', label: t('Dengeli', 'Balanced') },
+                        { id: 'power-saver', label: t('Güç Tasarrufu', 'Power Saver') },
                       ].map((p) => (
                         <button
                           key={p.id}
@@ -1139,12 +1184,12 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Klavye Düzeni</span>
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>{t('Klavye Düzeni', 'Keyboard Layout')}</span>
                     <div style={{ display: 'flex', gap: 6 }}>
                       {[
-                        { id: 'tr', label: 'Türkçe (TR)' },
-                        { id: 'us', label: 'İngilizce (US)' },
-                        { id: 'de', label: 'Almanca (DE)' },
+                        { id: 'tr', label: t('Türkçe (TR)', 'Turkish (TR)') },
+                        { id: 'us', label: t('İngilizce (US)', 'English (US)') },
+                        { id: 'de', label: t('Almanca (DE)', 'German (DE)') },
                         { id: 'gb', label: 'UK (GB)' },
                       ].map((k) => (
                         <button
@@ -1168,7 +1213,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
 
                   <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>Ekran Kartları (GPU) &amp; Ek Sürücüler</span>
+                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>{t('Ekran Kartları (GPU) & Ek Sürücüler', 'GPUs & Additional Drivers')}</span>
                       <button
                         type="button"
                         className="audit-filter-btn"
@@ -1176,7 +1221,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                         disabled={installingDrivers || connectionMode !== 'live'}
                         onClick={() => {
                           setInstallingDrivers(true);
-                          onStatusNotice('ubuntu-drivers ile önerilen donanım/GPU sürücüleri kuruluyor...');
+                          onStatusNotice(t('ubuntu-drivers ile önerilen donanım/GPU sürücüleri kuruluyor...', 'Installing recommended hardware/GPU drivers via ubuntu-drivers...'));
                           void ipc
                             .installDrivers()
                             .then((r) => {
@@ -1186,7 +1231,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                             .finally(() => setInstallingDrivers(false));
                         }}
                       >
-                        {installingDrivers ? 'Kuruluyor...' : 'Önerilen Sürücüleri Kur'}
+                        {installingDrivers ? t('Kuruluyor...', 'Installing...') : t('Önerilen Sürücüleri Kur', 'Install Recommended Drivers')}
                       </button>
                     </div>
                     {hwInfo && hwInfo.gpus.length > 0 ? (
@@ -1209,7 +1254,7 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                 {/* 1. Live System & Local LLM Resource Monitor */}
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <span className="kicker-text">CANLI SİSTEM &amp; YEREL LLM MONİTÖRÜ</span>
+                    <span className="kicker-text">{t('CANLI SİSTEM & YEREL LLM MONİTÖRÜ', 'LIVE SYSTEM & LOCAL LLM MONITOR')}</span>
                     <button
                       type="button"
                       className="audit-filter-btn"
@@ -1226,7 +1271,9 @@ export const SettingsAuditView: React.FC<SettingsAuditViewProps> = ({
                           .finally(() => setUnloadingLlm(false));
                       }}
                     >
-                      {unloadingLlm ? 'Boşaltılıyor...' : 'Belleği Boşalt / Modeli Kapat'}
+                      {unloadingLlm
+                        ? t('Boşaltılıyor...', 'Unloading...')
+                        : t('Belleği Boşalt / Modeli Kapat', 'Free Memory / Unload Models')}
                     </button>
                   </div>
 

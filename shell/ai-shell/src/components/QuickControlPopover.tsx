@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useI18n } from '../i18n';
 import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
 import type {
   AudioNode,
@@ -62,6 +63,7 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
   onStatusNotice,
   onReconnect,
 }) => {
+  const { t } = useI18n();
   const [networks, setNetworks] = useState<WifiNetwork[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -228,19 +230,21 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
             padding: '0 4px',
           }}
         >
-          <span style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Hızlı Denetim</span>
+          <span style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+            {t('Hızlı Denetim', 'Quick Control')}
+          </span>
           <span
             className={`tier-tag ${connectionMode === 'live' ? 't0' : 't2'}`}
             style={{ fontSize: 11 }}
           >
-            {connectionMode === 'live' ? 'Canlı' : 'Çevrimdışı'}
+            {connectionMode === 'live' ? t('Canlı', 'Live') : t('Çevrimdışı', 'Offline')}
           </span>
         </div>
 
         {/* Real Wi-Fi Scanner & Connect */}
         <div className="quick-white-box">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span className="quick-sec-label">WI-FI AĞLARI (NMCLI)</span>
+            <span className="quick-sec-label">{t('WI-FI AĞLARI (NMCLI)', 'WI-FI NETWORKS (NMCLI)')}</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
                 type="button"
@@ -249,7 +253,7 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
                 onClick={() => void runWifiScan()}
                 disabled={scanning || connectionMode !== 'live'}
               >
-                {scanning ? 'Taranıyor...' : 'Tara'}
+                {scanning ? t('Taranıyor...', 'Scanning...') : t('Tara', 'Scan')}
               </button>
               <button
                 type="button"
@@ -272,10 +276,10 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
           {networks.length === 0 ? (
             <div style={{ fontSize: 12, color: '#64748b', padding: '4px 6px' }}>
               {connectionMode !== 'live'
-                ? 'Servis bağlı değil.'
+                ? t('Servis bağlı değil.', 'Service offline.')
                 : scanning
-                  ? 'Yakındaki Wi-Fi ağları taranıyor...'
-                  : 'Yakında ağ bulunamadı.'}
+                  ? t('Yakındaki Wi-Fi ağları taranıyor...', 'Scanning nearby Wi-Fi networks...')
+                  : t('Yakında ağ bulunamadı.', 'No nearby networks found.')}
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 168, overflowY: 'auto' }}>
@@ -352,7 +356,9 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
 
           <div className="settings-row-divider" />
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 2px 0' }}>
-            <span className="quick-sec-label">BLUETOOTH ({btConnected ? 'BAĞLI' : btDevices.length})</span>
+            <span className="quick-sec-label">
+              BLUETOOTH ({btConnected ? t('BAĞLI', 'CONNECTED') : btDevices.length})
+            </span>
             <button
               type="button"
               className="audit-filter-btn"
@@ -360,12 +366,14 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               disabled={btScanning || connectionMode !== 'live'}
               onClick={() => void handleBtScan()}
             >
-              {btScanning ? 'Taranıyor...' : 'Tara'}
+              {btScanning ? t('Taranıyor...', 'Scanning...') : t('Tara', 'Scan')}
             </button>
           </div>
           {btDevices.length === 0 ? (
             <div style={{ fontSize: 11.5, color: '#64748b', padding: '2px 6px' }}>
-              {btConnected ? 'Cihaz bağlı' : 'Eşleşmiş veya yakın Bluetooth cihazı yok.'}
+              {btConnected
+                ? t('Cihaz bağlı', 'Device connected')
+                : t('Eşleşmiş veya yakın Bluetooth cihazı yok.', 'No paired or nearby Bluetooth devices.')}
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 112, overflowY: 'auto' }}>
@@ -437,9 +445,9 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
         {/* Meeting & Lecture Recorder + Auto Turkish AI Summary */}
         <div className="quick-white-box">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span className="quick-sec-label">TOPLANTI KAYDI &amp; AI ÖZET</span>
+            <span className="quick-sec-label">{t('TOPLANTI KAYDI & AI ÖZET', 'MEETING RECORDER & AI SUMMARY')}</span>
             {recordingActive && (
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#dc2626' }}>● KAYITTA</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: '#dc2626' }}>● {t('KAYITTA', 'RECORDING')}</span>
             )}
           </div>
           {!recordingActive && (
@@ -449,7 +457,7 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
                 checked={recordScreen}
                 onChange={(e) => setRecordScreen(e.target.checked)}
               />
-              <span>Ekran videosunu da kaydet (wf-recorder)</span>
+              <span>{t('Ekran videosunu da kaydet (wf-recorder)', 'Also record screen video (wf-recorder)')}</span>
             </label>
           )}
           <button
@@ -460,40 +468,40 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
             onClick={() => void handleToggleRecording()}
           >
             {recBusy
-              ? 'İşleniyor...'
+              ? t('İşleniyor...', 'Processing...')
               : recordingActive
-                ? 'Kaydı Durdur & Türkçe Özetle'
-                : 'Toplantı Kaydını Başlat'}
+                ? t('Kaydı Durdur & Özetle', 'Stop & Summarize')
+                : t('Toplantı Kaydını Başlat', 'Start Meeting Recording')}
           </button>
         </div>
 
         {/* Real Battery & Hardware Status */}
         <div className="quick-white-box">
-          <div className="quick-sec-label">SİSTEM &amp; DONANIM</div>
+          <div className="quick-sec-label">{t('SİSTEM & DONANIM', 'SYSTEM & HARDWARE')}</div>
 
           <div className="quick-net-row" style={{ padding: '4px 6px' }}>
             <span className="quick-net-left">
               <IconBattery size={14} />
-              <span>Pil</span>
+              <span>{t('Pil', 'Battery')}</span>
             </span>
             <span style={{ fontSize: 12, color: '#0f172a', fontWeight: 600 }}>
               {telemetry
                 ? `%${telemetry.battery_percent} (${telemetry.battery_state})`
-                : 'Okunamadı'}
+                : t('Okunamadı', 'Unavailable')}
             </span>
           </div>
 
           <div className="quick-net-row" style={{ padding: '4px 6px' }}>
             <span className="quick-net-left">
               <IconCpu size={14} />
-              <span>LLM / Ses / TPM2</span>
+              <span>{t('LLM / Ses / TPM2', 'LLM / Voice / TPM2')}</span>
             </span>
             <span style={{ fontSize: 11.5, color: '#475569', fontWeight: 600 }}>
               {telemetry
                 ? `${telemetry.llm_ready ? 'LLM✓' : 'LLM–'} · ${
-                    telemetry.voice_models_ready ? 'Ses✓' : 'Ses–'
+                    telemetry.voice_models_ready ? t('Ses✓', 'Voice✓') : t('Ses–', 'Voice–')
                   } · ${telemetry.tpm2_present ? 'TPM2✓' : 'TPM2–'}`
-                : 'Servis bekleniyor'}
+                : t('Servis bekleniyor', 'Waiting for service')}
             </span>
           </div>
 
@@ -504,7 +512,7 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               style={{ height: 32, fontSize: 12, border: '1px solid #e2e8f0', marginTop: 2 }}
               onClick={onReconnect}
             >
-              Sistem Servisine Yeniden Bağlan
+              {t('Sistem Servisine Yeniden Bağlan', 'Reconnect to System Daemon')}
             </button>
           )}
         </div>
@@ -514,7 +522,7 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div className="slider-label-row" style={{ fontSize: 13.5 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <IconSun size={15} /> Parlaklık
+                <IconSun size={15} /> {t('Parlaklık', 'Brightness')}
               </span>
               <span style={{ fontWeight: 600 }}>%{brightness}</span>
             </div>
@@ -528,14 +536,14 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               onKeyUp={(e) => onCommitBrightness(Number((e.target as HTMLInputElement).value))}
               className="aether-range"
               style={{ ['--val' as string]: `${brightness}%` }}
-              aria-label="Ekran parlaklığı"
+              aria-label={t('Ekran parlaklığı', 'Screen brightness')}
             />
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div className="slider-label-row" style={{ fontSize: 13.5 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <IconVolume size={15} /> Ses
+                <IconVolume size={15} /> {t('Ses', 'Volume')}
               </span>
               <span style={{ fontWeight: 600 }}>%{volume}</span>
             </div>
@@ -549,11 +557,11 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
               onKeyUp={(e) => onCommitVolume(Number((e.target as HTMLInputElement).value))}
               className="aether-range"
               style={{ ['--val' as string]: `${volume}%` }}
-              aria-label="Ses düzeyi"
+              aria-label={t('Ses düzeyi', 'Volume level')}
             />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>Gece Işığı (4000K)</span>
+            <span style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>{t('Gece Işığı (4000K)', 'Night Light (4000K)')}</span>
             <button
               type="button"
               className={`toggle-switch ${nightLight ? 'is-on' : ''}`}
@@ -569,55 +577,55 @@ export const QuickControlPopover: React.FC<QuickControlPopoverProps> = ({
 
         {/* Power Mode Card */}
         <div className="quick-white-box">
-          <div className="quick-sec-label">GÜÇ MODU</div>
+          <div className="quick-sec-label">{t('GÜÇ MODU', 'POWER MODE')}</div>
           <div className="power-seg">
             <button
               type="button"
               className={`power-seg-btn ${!powerSave ? 'is-active' : ''}`}
               onClick={() => onChangePowerSave(false)}
             >
-              Dengeli
+              {t('Dengeli', 'Balanced')}
             </button>
             <button
               type="button"
               className={`power-seg-btn ${powerSave ? 'is-active' : ''}`}
               onClick={() => onChangePowerSave(true)}
             >
-              Düşük Güç
+              {t('Düşük Güç', 'Power Saver')}
             </button>
           </div>
         </div>
 
         {/* Direct Launchers for Detailed Graphical System Settings */}
         <div className="quick-white-box">
-          <div className="quick-sec-label">AYRINTILI AYAR PENCERELERİ</div>
+          <div className="quick-sec-label">{t('AYRINTILI AYAR PENCERELERİ', 'DETAILED SETTINGS WINDOWS')}</div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
             <button
               type="button"
               className="audit-filter-btn"
               style={{ height: 30, fontSize: 11.5 }}
               disabled={connectionMode !== 'live'}
-              onClick={() => onLaunchApp('pavucontrol', 'Ses Mikseri')}
+              onClick={() => onLaunchApp('pavucontrol', t('Ses Mikseri', 'Audio Mixer'))}
             >
-              Ses Mikseri
+              {t('Ses Mikseri', 'Audio Mixer')}
             </button>
             <button
               type="button"
               className="audit-filter-btn"
               style={{ height: 30, fontSize: 11.5 }}
               disabled={connectionMode !== 'live'}
-              onClick={() => onLaunchApp('wdisplays', 'Ekran Düzeni')}
+              onClick={() => onLaunchApp('wdisplays', t('Ekran Düzeni', 'Display Layout'))}
             >
-              Ekran Düzeni
+              {t('Ekran Düzeni', 'Display Layout')}
             </button>
             <button
               type="button"
               className="audit-filter-btn"
               style={{ height: 30, fontSize: 11.5 }}
               disabled={connectionMode !== 'live'}
-              onClick={() => onLaunchApp('nm-connection-editor', 'Ağ & VPN')}
+              onClick={() => onLaunchApp('nm-connection-editor', t('Ağ & VPN', 'Network & VPN'))}
             >
-              Ağ &amp; VPN
+              {t('Ağ & VPN', 'Network & VPN')}
             </button>
             <button
               type="button"

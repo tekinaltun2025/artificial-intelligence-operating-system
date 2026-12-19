@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '../i18n';
 import type { ShellUxState, VoiceState } from '../types/protocol';
 import { IconMic, IconMicOff } from './Icons';
 
@@ -31,6 +32,7 @@ export const VoicePill: React.FC<VoicePillProps> = ({
   onBargeIn,
   onOpenPalette,
 }) => {
+  const { t } = useI18n();
   const isListening = uxState === 'listening' || voiceState === 'listening' || pttActive;
   const isStreaming = uxState === 'streaming' || voiceState === 'speaking' || voiceState === 'processing';
 
@@ -41,7 +43,9 @@ export const VoicePill: React.FC<VoicePillProps> = ({
           <div className="voice-mic-circle is-muted">
             <IconMicOff size={17} />
           </div>
-          <span className="voice-idle-text">Sessiz komut modu — mikrofon kapalı</span>
+          <span className="voice-idle-text">
+            {t('Sessiz komut modu — mikrofon kapalı', 'Silent command mode — microphone muted')}
+          </span>
         </div>
       </div>
     );
@@ -49,7 +53,9 @@ export const VoicePill: React.FC<VoicePillProps> = ({
 
   if (isListening || isStreaming) {
     const liveLabel =
-      partialTranscript || spokenText || (isListening ? 'Dinleniyor...' : 'İşleniyor...');
+      partialTranscript ||
+      spokenText ||
+      (isListening ? t('Dinleniyor...', 'Listening...') : t('İşleniyor...', 'Processing...'));
     return (
       <div className="voice-dock-fixed">
         <div className="lg-surface lg-pill lg-voice-active with-glint voice-pill-shell is-split-active">
@@ -58,7 +64,7 @@ export const VoicePill: React.FC<VoicePillProps> = ({
             className="voice-mic-circle is-violet"
             onPointerDown={(e) => { e.preventDefault(); onPttStart(); }}
             onPointerUp={(e) => { e.preventDefault(); onPttStop(); }}
-            aria-label="Mikrofon"
+            aria-label={t('Mikrofon', 'Microphone')}
           >
             <IconMic size={17} />
           </button>
@@ -75,7 +81,7 @@ export const VoicePill: React.FC<VoicePillProps> = ({
 
           <button type="button" className="btn-kes-red" onClick={onBargeIn}>
             <span style={{ width: 9, height: 9, borderRadius: 2, background: '#fff', display: 'inline-block' }} />
-            <span>Kes</span>
+            <span>{t('Kes', 'Stop')}</span>
           </button>
 
           <button type="button" className="kbd-chip" onClick={onBargeIn} style={{ height: 30 }}>
@@ -95,14 +101,14 @@ export const VoicePill: React.FC<VoicePillProps> = ({
           onPointerDown={(e) => { e.preventDefault(); onPttStart(); }}
           onPointerUp={(e) => { e.preventDefault(); onPttStop(); }}
           onPointerLeave={() => { if (pttActive) onPttStop(); }}
-          title="Basılı Tut: Konuş (Right Alt)"
-          aria-label="Bas Konuş Mikrofon"
+          title={t('Basılı Tut: Konuş (Right Alt)', 'Hold to Talk (Right Alt)')}
+          aria-label={t('Bas Konuş Mikrofon', 'Push-to-Talk Microphone')}
         >
           <IconMic size={18} />
         </button>
 
         <div className="voice-idle-text">
-          <span>{wakeWordEnabled ? 'Dinlemeye Hazır' : 'Bas Konuş Modu'}</span>
+          <span>{wakeWordEnabled ? t('Dinlemeye Hazır', 'Ready to Listen') : t('Bas Konuş Modu', 'Push-to-Talk')}</span>
           <span style={{ color: '#64748b' }}>—</span>
           <span className="kbd-chip">Right Alt</span>
           <span style={{ color: '#64748b' }}>•</span>
@@ -110,7 +116,7 @@ export const VoicePill: React.FC<VoicePillProps> = ({
             type="button"
             onClick={onOpenPalette}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-            title="Komut Paleti (Ctrl+K)"
+            title={t('Komut Paleti (Ctrl+K)', 'Command Palette (Ctrl+K)')}
           >
             <span className="kbd-chip">Ctrl</span>
             <span className="kbd-chip">K</span>

@@ -22,6 +22,7 @@ import { QuickControlPopover } from './components/QuickControlPopover';
 import { SettingsAuditView } from './components/SettingsAuditView';
 import { TopBar } from './components/TopBar';
 import { VoicePill } from './components/VoicePill';
+import { useI18n, type UiLanguage } from './i18n';
 import { AiosIpcClient, type ConnectionMode } from './ipc/client';
 import type {
   AgentConfig,
@@ -42,20 +43,21 @@ interface PendingApproval {
   card: Card;
 }
 
-function formatClock(now: Date): string {
-  return now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+function formatClock(now: Date, locale: string): string {
+  return now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 }
 
-function formatDate(now: Date): string {
+function formatDate(now: Date, locale: string): string {
   const day = now.getDate();
-  const month = now.toLocaleDateString('tr-TR', { month: 'long' });
-  const weekday = now.toLocaleDateString('tr-TR', { weekday: 'long' });
-  const cap = (s: string) => s.charAt(0).toLocaleUpperCase('tr-TR') + s.slice(1);
-  return `${day} ${cap(month)} ${cap(weekday)}`;
+  const month = now.toLocaleDateString(locale, { month: 'long' });
+  const weekday = now.toLocaleDateString(locale, { weekday: 'long' });
+  const cap = (s: string) => s.charAt(0).toLocaleUpperCase(locale) + s.slice(1);
+  return locale === 'en-US' ? `${cap(weekday)}, ${cap(month)} ${day}` : `${day} ${cap(month)} ${cap(weekday)}`;
 }
 
 export const App: React.FC = () => {
   const ipc = useMemo(() => new AiosIpcClient(), []);
+  const { setLang, t, locale } = useI18n();
 
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('connecting');
   const [uxState, setUxState] = useState<ShellUxState>('ambient');
@@ -93,8 +95,8 @@ export const App: React.FC = () => {
   const [recordingActive, setRecordingActive] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const [clockText, setClockText] = useState(() => formatClock(new Date()));
-  const [dateText, setDateText] = useState(() => formatDate(new Date()));
+  const [clockText, setClockText] = useState(() => formatClock(new Date(), locale));
+  const [dateText, setDateText] = useState(() => formatDate(new Date(), locale));
 
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
   const lastUtteranceRef = useRef<string>('');
@@ -150,15 +152,17 @@ export const App: React.FC = () => {
     }
   }, [closeAllOverlays, ipc]);
 
-  // Live clock & date (real system clock)
+  // Live clock & date (real system clock, adapts immediately to selected UI language)
   useEffect(() => {
-    const id = window.setInterval(() => {
+    const syncClock = () => {
       const now = new Date();
-      setClockText(formatClock(now));
-      setDateText(formatDate(now));
-    }, 5000);
+      setClockText(formatClock(now, locale));
+      setDateText(formatDate(now, locale));
+    };
+    syncClock();
+    const id = window.setInterval(syncClock, 5000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [locale]);
 
   // Periodic real telemetry polling when connected
   useEffect(() => {
@@ -178,7 +182,12 @@ export const App: React.FC = () => {
         syncTelemetry();
         void ipc
           .getConfig()
-          .then((cfg) => setWakeWordEnabled(Boolean(cfg.wake_word_enabled)))
+          .then((cfg) => {
+            setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
+            if (cfg.language === 'en' || cfg.language === 'tr') {
+              setLang(cfg.language);
+            }
+          })
           .catch(() => undefined);
         void ipc
           .listInstalledApps()
@@ -622,10 +631,27 @@ export const App: React.FC = () => {
     }
   }, [applyAgentResponse, approvalChecked, approving, ipc, pendingApproval]);
 
-  const handleConfigSaved = useCallback((cfg: AgentConfig) => {
-    setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
-    setStatusNotice('Sistem ayarları kaydedildi ve canlı uygulandı.');
-  }, []);
+  const handleChangeLanguage = useCallback(
+    (next: UiLanguage) => {
+      setLang(next);
+      if (connectionMode === 'live') {
+        void ipc.setConfig({ language: next }).catch(() => undefined);
+      }
+      setStatusNotice(next === 'en' ? 'Language switched to English.' : 'Arayüz dili Türkçe olarak ayarlandı.');
+    },
+    [connectionMode, ipc, setLang],
+  );
+
+  const handleConfigSaved = useCallback(
+    (cfg: AgentConfig) => {
+      setWakeWordEnabled(Boolean(cfg.wake_word_enabled));
+      if (cfg.language === 'en' || cfg.language === 'tr') {
+        setLang(cfg.language);
+      }
+      setStatusNotice(t('Sistem ayarları kaydedildi ve canlı uygulandı.', 'System settings saved and applied live.'));
+    },
+    [setLang, t],
+  );
 
   const handleToggleWifi = useCallback(() => {
     const currentlyOn = telemetry?.wifi_enabled ?? true;
@@ -713,6 +739,7 @@ export const App: React.FC = () => {
             setSettingsTab('jobs');
             setSettingsOpen(true);
           }}
+          onChangeLanguage={handleChangeLanguage}
           onLock={() => void handleLockScreen()}
         />
       )}
@@ -760,9 +787,11 @@ export const App: React.FC = () => {
           <div className="ambient-clean-hero">
             <div className="ambient-clock-big">{clockText}</div>
             <div className="ambient-date-line">{dateText}</div>
-            <div className="ambient-tagline-line">Masaüstü yok, yalnızca niyetiniz var.</div>
+            <div className="ambient-tagline-line">
+              {t('Masaüstü yok, yalnızca niyetiniz var.', 'No desktop, just your intent.')}
+            </div>
 
-            <div className="ambient-quick-row" role="group" aria-label="Hızlı Sistem Eylemleri">
+            <div className="ambient-quick-row" role="group" aria-label={t('Hızlı Sistem Eylemleri', 'Quick System Actions')}>
               <button
                 type="button"
                 className="mcp-action-pill is-accent"
@@ -784,7 +813,7 @@ export const App: React.FC = () => {
                 }}
               >
                 <IconFileText size={15} />
-                <span>Dosyalar</span>
+                <span>{t('Dosyalar', 'Files')}</span>
               </button>
 
               <button
@@ -810,7 +839,7 @@ export const App: React.FC = () => {
                 }}
               >
                 <IconGrid size={15} />
-                <span>Paket Merkezi</span>
+                <span>{t('Paket Merkezi', 'Package Hub')}</span>
               </button>
 
               <button
@@ -823,7 +852,7 @@ export const App: React.FC = () => {
                 }}
               >
                 <IconSliders size={15} />
-                <span>Hızlı Denetim</span>
+                <span>{t('Hızlı Denetim', 'Quick Control')}</span>
               </button>
 
               <button
@@ -835,7 +864,7 @@ export const App: React.FC = () => {
                 }}
               >
                 <IconSettings size={15} />
-                <span>Ayarlar</span>
+                <span>{t('Ayarlar', 'Settings')}</span>
               </button>
             </div>
 
@@ -913,7 +942,10 @@ export const App: React.FC = () => {
                   className="palette-search-input"
                   value={paletteQuery}
                   onChange={(e) => setPaletteQuery(e.target.value)}
-                  placeholder="Ajan komutu yazın veya /search <sorgu> ile bellek arayın..."
+                  placeholder={t(
+                    'Ajan komutu yazın veya /search <sorgu> ile bellek arayın...',
+                    'Type an OS command or /search <query> to search memory...',
+                  )}
                 />
                 <span style={{ display: 'inline-flex', gap: 5 }}>
                   <span className="kbd-chip">Ctrl</span>
@@ -926,11 +958,11 @@ export const App: React.FC = () => {
               {(searchingMemory || memoryHits.length > 0) && (
                 <>
                   <div className="palette-sec-head">
-                    ANLAMSAL BELLEK · <span className="mono" style={{ textTransform: 'none' }}>memoryd</span>
+                    {t('ANLAMSAL BELLEK', 'SEMANTIC MEMORY')} · <span className="mono" style={{ textTransform: 'none' }}>memoryd</span>
                   </div>
                   {searchingMemory ? (
                     <div style={{ padding: '10px 12px', fontSize: 13, color: '#64748b' }}>
-                      Bellekte aranıyor...
+                      {t('Bellekte aranıyor...', 'Searching memory...')}
                     </div>
                   ) : (
                     memoryHits.map((hit) => (
@@ -940,7 +972,7 @@ export const App: React.FC = () => {
                         className="palette-row"
                         onClick={() => {
                           setPaletteOpen(false);
-                          void executeTurn(`${hit.path} dosyasını özetle`, true);
+                          void executeTurn(`${hit.path} ${t('dosyasını özetle', 'summarize file')}`, true);
                         }}
                       >
                         <div className="palette-row-left">
@@ -961,16 +993,16 @@ export const App: React.FC = () => {
                 </>
               )}
 
-              <div className="palette-sec-head">SİSTEM KOMUTLARI</div>
+              <div className="palette-sec-head">{t('SİSTEM KOMUTLARI', 'SYSTEM COMMANDS')}</div>
 
               <button
                 type="button"
                 className="palette-row"
-                onClick={() => void launchNativeApp('foot', 'Terminal (foot)')}
+                onClick={() => void launchNativeApp(preferredTerminal, 'Terminal')}
               >
                 <div className="palette-row-left">
                   <IconTerminal size={16} />
-                  <span className="palette-row-title">Terminal (foot) Aç</span>
+                  <span className="palette-row-title">{t('Terminal Aç', 'Open Terminal')}</span>
                 </div>
                 <span className="kbd-chip">/terminal</span>
               </button>
@@ -982,9 +1014,9 @@ export const App: React.FC = () => {
               >
                 <div className="palette-row-left">
                   <IconScan size={16} />
-                  <span className="palette-row-title">Ekranı Görsel İncele (grim + Vision LLM)</span>
+                  <span className="palette-row-title">{t('Ekranı Görsel İncele (grim + Vision LLM)', 'Analyze Screen (grim + Vision LLM)')}</span>
                 </div>
-                <span className="kbd-chip">/ekran</span>
+                <span className="kbd-chip">{t('/ekran', '/screen')}</span>
               </button>
 
               <button
@@ -997,9 +1029,9 @@ export const App: React.FC = () => {
               >
                 <div className="palette-row-left">
                   <IconGrid size={16} />
-                  <span className="palette-row-title">AI Paket Merkezi</span>
+                  <span className="palette-row-title">{t('AI Paket Merkezi', 'AI Package Hub')}</span>
                 </div>
-                <span className="kbd-chip">/paketler</span>
+                <span className="kbd-chip">{t('/paketler', '/packages')}</span>
               </button>
 
               <button
@@ -1012,7 +1044,7 @@ export const App: React.FC = () => {
               >
                 <div className="palette-row-left">
                   <IconSliders size={16} />
-                  <span className="palette-row-title">Hızlı Sistem Denetimi</span>
+                  <span className="palette-row-title">{t('Hızlı Sistem Denetimi', 'Quick System Control')}</span>
                 </div>
                 <span className="tier-tag t0">T0</span>
               </button>
@@ -1027,9 +1059,9 @@ export const App: React.FC = () => {
               >
                 <div className="palette-row-left">
                   <IconSettings size={16} />
-                  <span className="palette-row-title">Ayarlar ve Denetim Günlüğü</span>
+                  <span className="palette-row-title">{t('Ayarlar ve Denetim Günlüğü', 'Settings & Audit Log')}</span>
                 </div>
-                <span className="kbd-chip">/ayarlar</span>
+                <span className="kbd-chip">{t('/ayarlar', '/settings')}</span>
               </button>
 
               <button
@@ -1039,7 +1071,7 @@ export const App: React.FC = () => {
               >
                 <div className="palette-row-left">
                   <IconLock size={16} />
-                  <span className="palette-row-title">Ekranı Kilitle (swaylock)</span>
+                  <span className="palette-row-title">{t('Ekranı Kilitle (swaylock)', 'Lock Screen (swaylock)')}</span>
                 </div>
                 <span className="kbd-chip">Ctrl+L</span>
               </button>
@@ -1049,15 +1081,15 @@ export const App: React.FC = () => {
               <div className="palette-hints">
                 <span className="palette-hint-item">
                   <span className="kbd-chip" style={{ height: 22 }}>Enter</span>
-                  <span>Gönder</span>
+                  <span>{t('Gönder', 'Submit')}</span>
                 </span>
                 <span className="palette-hint-item">
                   <span className="kbd-chip" style={{ height: 22 }}>Esc</span>
-                  <span>Kapat</span>
+                  <span>{t('Kapat', 'Close')}</span>
                 </span>
               </div>
               <span style={{ color: '#475569', fontWeight: 500 }}>
-                {connectionMode === 'live' ? 'os-agentd bağlı' : 'aios-bridge bekleniyor'}
+                {connectionMode === 'live' ? t('os-agentd bağlı', 'os-agentd connected') : t('aios-bridge bekleniyor', 'waiting for aios-bridge')}
               </span>
             </div>
           </section>

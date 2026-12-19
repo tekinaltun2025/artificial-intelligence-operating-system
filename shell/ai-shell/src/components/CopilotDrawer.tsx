@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 import type { AiosIpcClient, ConnectionMode } from '../ipc/client';
 import type { Card, CardAction } from '../types/protocol';
 import { CardRenderer } from './CardRenderer';
@@ -32,6 +33,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
   onCommitVolume,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,7 +80,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
       const assistantTurn: ChatTurn = {
         id: resp.turn_id || `a-${Date.now()}`,
         role: 'assistant',
-        text: resp.spoken_text || (resp.cards[0]?.body ?? 'İşlem tamamlandı.'),
+        text: resp.spoken_text || (resp.cards[0]?.body ?? t('İşlem tamamlandı.', 'Done.')),
         cards: resp.cards,
       };
       const updated = [...nextTurns, assistantTurn];
@@ -115,7 +117,9 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
             <div>
               <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Aether Copilot</div>
               <div style={{ fontSize: 11.5, color: '#64748b' }}>
-                {connectionMode === 'live' ? 'os-agentd + ContextStore bağlı' : 'Servis bekleniyor'}
+                {connectionMode === 'live'
+                  ? t('os-agentd + ContextStore bağlı', 'os-agentd + ContextStore connected')
+                  : t('Servis bekleniyor', 'Waiting for service')}
               </div>
             </div>
           </div>
@@ -128,7 +132,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
                 style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
                 onClick={() => setTurns([])}
               >
-                Temizle
+                {t('Temizle', 'Clear')}
               </button>
             )}
             <button
@@ -136,7 +140,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
               className="btn-white-pill"
               style={{ height: 28, padding: '0 10px', fontSize: 13 }}
               onClick={onClose}
-              aria-label="Kapat"
+              aria-label={t('Kapat', 'Close')}
             >
               ×
             </button>
@@ -150,23 +154,25 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
             style={{ height: 28, padding: '0 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
             onClick={onAnalyzeScreen}
           >
-            <IconScan size={12} /> Ekranı İncele
+            <IconScan size={12} /> {t('Ekranı İncele', 'Analyze Screen')}
           </button>
           <button
             type="button"
             className="audit-filter-btn"
             style={{ height: 28, padding: '0 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-            onClick={() => void submitPrompt('pil durumunu göster')}
+            onClick={() => void submitPrompt(t('pil durumunu göster', 'show battery status'))}
           >
-            <IconSearch size={12} /> Sistem Durumu
+            <IconSearch size={12} /> {t('Sistem Durumu', 'System Status')}
           </button>
         </div>
 
         <div className="copilot-messages-list">
           {turns.length === 0 ? (
             <div className="audit-empty-state" style={{ padding: '40px 16px' }}>
-              Herhangi bir OS komutu, belge özeti veya yerel/bulut AI sorusu yazın. Konuşma geçmişi
-              otomatik olarak <code>ContextStore</code> içine kaydedilir.
+              {t(
+                'Herhangi bir OS komutu, belge özeti veya yerel/bulut AI sorusu yazın. Konuşma geçmişi otomatik olarak ContextStore içine kaydedilir.',
+                'Type any OS command, document summary request, or local/cloud AI question. Conversation history is saved automatically to ContextStore.',
+              )}
             </div>
           ) : (
             turns.map((t) => (
@@ -206,7 +212,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
             style={{ fontSize: 13.5 }}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Aether AI'ya yazın... (Alt+Space)"
+            placeholder={t("Aether AI'ya yazın... (Alt+Space)", 'Ask Aether AI... (Alt+Space)')}
             disabled={busy}
           />
           <button
@@ -214,7 +220,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
             className="lock-submit-circle"
             style={{ width: 34, height: 34 }}
             disabled={busy || !input.trim()}
-            aria-label="Gönder"
+            aria-label={t('Gönder', 'Send')}
           >
             <IconArrowRight size={15} />
           </button>

@@ -634,7 +634,7 @@ export class AiosIpcClient {
     return this.call<AgentConfig>('agent.get_config', {});
   }
 
-  async setConfig(cfg: AgentConfig): Promise<AgentConfig> {
+  async setConfig(cfg: Partial<AgentConfig>): Promise<AgentConfig> {
     const result = await this.call<AgentConfig | { ok?: boolean; config?: AgentConfig }>(
       'agent.set_config',
       { ...cfg },
@@ -645,7 +645,7 @@ export class AiosIpcClient {
     if (result && 'config' in result && result.config) {
       return result.config;
     }
-    return { ...cfg };
+    return { ...this.demoConfig, ...cfg };
   }
 
   async getTelemetry(): Promise<SystemTelemetry> {

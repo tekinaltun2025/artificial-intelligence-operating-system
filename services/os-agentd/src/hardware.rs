@@ -721,13 +721,15 @@ pub async fn recording_stop_and_summarize(cfg: &RuntimeConfig) -> Result<Value, 
     }
     tokio::time::sleep(Duration::from_millis(450)).await;
 
+    let is_en = cfg.language.eq_ignore_ascii_case("en");
+    let whisper_lang = if is_en { "en" } else { "tr" };
     // Attempt local Whisper transcription if whisper-cli + model exist
     let model = PathBuf::from("/var/lib/aios/models/whisper/ggml-small.bin");
     let audio_path = state.audio_path.clone();
     let transcript = tokio::task::spawn_blocking(move || {
         if model.is_file() && Path::new(&audio_path).is_file() {
             if let Ok(out) = Command::new("whisper-cli")
-                .args(["-m", &model.to_string_lossy(), "-f", &audio_path, "-nt", "-np", "-l", "tr"])
+                .args(["-m", &model.to_string_lossy(), "-f", &audio_path, "-nt", "-np", "-l", whisper_lang])
                 .output()
                 && out.status.success()
             {
@@ -746,11 +748,16 @@ pub async fn recording_stop_and_summarize(cfg: &RuntimeConfig) -> Result<Value, 
             .timeout(Duration::from_secs(20))
             .build()
         {
+            let prompt = if is_en {
+                format!("Summarize the following meeting transcript in English, listing key decisions and action items:\n\n{transcript}")
+            } else {
+                format!("Aşağıdaki toplantı dökümünü Türkçe özetle, alınan kararları ve yapılacak maddeleri listele:\n\n{transcript}")
+            };
             let payload = json!({
                 "model": cfg.local_llm_model,
                 "messages": [{
                     "role": "user",
-                    "content": format!("Aşağıdaki toplantı dökümünü Türkçe özetle, alınan kararları ve yapılacak maddeleri listele:\n\n{transcript}")
+                    "content": prompt
                 }],
                 "max_tokens": 500
             });
